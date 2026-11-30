@@ -83,6 +83,7 @@ pub const run_popup = @import("editor/run_popup.zig");
 pub const multicursor = @import("editor/multicursor.zig");
 pub const borders = @import("editor/borders.zig");
 pub const resting = @import("editor/resting.zig");
+pub const key_hints = @import("editor/key_hints.zig");
 pub const row_model = @import("editor/row_model.zig");
 pub const folding = @import("editor/folding.zig");
 pub const code_motion = @import("editor/code_motion.zig");
@@ -1677,6 +1678,14 @@ pub fn handleKeyInner(ed: *Editor, ev: KeyEvent) !void {
             // acts as usual.
             if (ed.sticky_menu and seq.len > 1) {
                 ed.sticky_menu = false;
+                ed.pending_len = 0;
+                ed.count = 0;
+                return ed.handleKeyInner(ev);
+            }
+            // <Esc> after a half-typed combo (`vi<Esc>`) drops it and then is
+            // the mode's own <Esc>: visual mode ends.
+            const escape = ev.key == .special and ev.key.special == .escape and !ev.mods.any();
+            if (escape and seq.len > 1 and (ed.mode == .normal or ed.mode == .visual or ed.mode == .operator)) {
                 ed.pending_len = 0;
                 ed.count = 0;
                 return ed.handleKeyInner(ev);

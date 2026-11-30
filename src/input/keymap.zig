@@ -181,9 +181,22 @@ fn sortKey(ev: KeyEvent) [2]u32 {
 /// The leader key. Becomes configurable with the config system.
 pub const leader = "<Space>";
 
-/// Normal-mode leader menus. Every group must lead somewhere (checked below).
+/// Names for key prefixes, shown in the key hints (`vi` waits: "i" is
+/// "inner"). Every group must lead somewhere (checked below).
 const group_table = [_]struct { []const u8, []const u8 }{
     .{ "q", "cursors" },
+    .{ "g", "goto / more" },
+    .{ "z", "fold / view" },
+    .{ "[", "previous" },
+    .{ "]", "next" },
+    .{ "i", "inner" },
+    .{ "a", "around" },
+    .{ "in", "inner next" },
+    .{ "an", "around next" },
+    .{ "iN", "inner previous" },
+    .{ "aN", "around previous" },
+    .{ "g[", "to the start of" },
+    .{ "g]", "to the end of" },
 };
 
 // Mode sets, so a key that works the same in several modes is listed once.
@@ -654,7 +667,7 @@ const default_groups = blk: {
         var used = false;
         for (default_bindings) |d| {
             const b = d.binding;
-            if (d.mode == .normal and b.seq.len > seq.len and seqEql(b.seq[0..seq.len], seq)) used = true;
+            if (b.seq.len > seq.len and seqEql(b.seq[0..seq.len], seq)) used = true;
         }
         if (!used) @compileError("group '" ++ g[0] ++ "' has no bindings under it");
         out[i] = .{ .seq = seq, .name = g[1] };

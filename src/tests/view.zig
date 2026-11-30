@@ -342,3 +342,49 @@ test "TUI: the command editor and the terminal popup are framed with box lines o
         if (which == 0) try ed.feed("<Esc><Esc>") else try ed.feed("<cmd:terminal_toggle>");
     };
 }
+
+test "key hints: a half-typed combo lists what comes next" {
+    const key_hints = Editor.key_hints;
+    var ed = try testEditor("hello (world)\n");
+    defer ed.deinit();
+    var buf: [128]key_hints.Row = undefined;
+
+    // Nothing half typed: no hints.
+    try testing.expect(!key_hints.shown(&ed));
+
+    // `vi`: the text objects, at once.
+    try ed.feed("vi");
+    try testing.expect(key_hints.shown(&ed));
+    var word = false;
+    var parens = false;
+    for (key_hints.rows(&ed, &buf)) |*r| {
+        if (std.mem.eql(u8, r.label, "inner word")) word = true;
+        // Keys that do the same share a row.
+        if (std.mem.eql(u8, r.keyText(), "( )")) parens = true;
+    }
+    try testing.expect(word and parens);
+    try ed.feed("w<Esc>");
+    try testing.expect(!key_hints.shown(&ed));
+
+    // <Esc> half way (`vi<Esc>`) drops the combo and leaves visual mode.
+    try ed.feed("vi<Esc>");
+    try testing.expectEqual(Mode.normal, ed.mode);
+    try testing.expectEqual(0, ed.pending_len);
+
+    // `d`: an operator waiting for its motion lists motions and groups.
+    try ed.feed("d");
+    try testing.expect(key_hints.shown(&ed));
+    var motion = false;
+    var inner = false;
+    for (key_hints.rows(&ed, &buf)) |*r| {
+        if (std.mem.eql(u8, r.label, "Next word")) motion = true;
+        if (r.group and std.mem.eql(u8, r.label, "inner")) inner = true;
+    }
+    try testing.expect(motion and inner);
+    try ed.feed("<Esc>");
+    try testing.expect(!key_hints.shown(&ed));
+
+    // A count alone isn't a combo.
+    try ed.feed("3");
+    try testing.expect(!key_hints.shown(&ed));
+}

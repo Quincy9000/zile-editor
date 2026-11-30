@@ -196,6 +196,7 @@ pub fn draw(ed: *Editor, font: *const Font, theme: *const Theme, l: Layout) void
     gfx.popOffset();
     drawStatus(ed, font, theme, l);
     drawToasts(ed, font, theme, l);
+    drawKeyHints(ed, font, theme, l);
     if (ed.picker) |p| picker_view.draw(p, font, theme, l);
     if (ed.grid) |*g| picker_view.drawGrid(g, font, theme, l);
     // A command waiting for one key, and saying so (a bookmark's name).
@@ -1292,6 +1293,48 @@ fn drawStatus(ed: *Editor, font: *const Font, theme: *const Theme, l: Layout) vo
     _ = font.drawText(typed, mid_x, y, theme.status_dim);
 }
 
+/// A half-typed combo after a pause: every key that can come next, in a
+/// box over the bottom right corner, in columns when there are many.
+fn drawKeyHints(ed: *Editor, font: *const Font, theme: *const Theme, l: Layout) void {
+    if (!Editor.key_hints.shown(ed)) return;
+    var buf: [128]Editor.key_hints.Row = undefined;
+    const rows = Editor.key_hints.rows(ed, &buf);
+    if (rows.len == 0) return;
+    var key_w: usize = 1;
+    var label_w: usize = 1;
+    for (rows) |*r| {
+        key_w = @max(key_w, cells(r.keyText()));
+        label_w = @max(label_w, cells(r.label) + @intFromBool(r.group));
+    }
+    label_w = @min(label_w, 28);
+    const gap = 3;
+    const col_w = key_w + 2 + label_w;
+    const screen_cols: usize = @intFromFloat(l.width / font.cell_w);
+    const max_rows = @max(@as(usize, @intFromFloat(l.status_y / font.cell_h)) -| 2, 1);
+    // Up to 10 rows a column, as many columns as fit, then taller.
+    var ncols = @max((rows.len + 9) / 10, 1);
+    const fit = @max((screen_cols -| 4 + gap) / (col_w + gap), 1);
+    ncols = @min(ncols, fit);
+    const nrows = @min((rows.len + ncols - 1) / ncols, max_rows);
+    const box_cols = ncols * col_w + (ncols - 1) * gap + 2;
+    const w = @as(f32, @floatFromInt(box_cols)) * font.cell_w;
+    const h = @as(f32, @floatFromInt(nrows)) * font.cell_h;
+    const x0 = @max(l.width - w - font.cell_w, 0);
+    const y0 = @max(l.status_y - h - font.cell_h, 0);
+    rect(x0 - 1, y0 - 1, w + 2, h + 2, theme.popup_border);
+    rect(x0, y0, w, h, theme.popup_bg);
+    for (rows, 0..) |*r, i| {
+        const col = i / nrows;
+        if (col >= ncols) break;
+        const x = x0 + @as(f32, @floatFromInt(1 + col * (col_w + gap))) * font.cell_w;
+        const y = y0 + @as(f32, @floatFromInt(i % nrows)) * font.cell_h;
+        _ = font.drawText(r.keyText(), x, y, theme.whichkey_key);
+        var lx = x + @as(f32, @floatFromInt(key_w + 2)) * font.cell_w;
+        if (r.group) lx = font.drawText("+", lx, y, theme.whichkey_group);
+        _ = font.drawText(clip(r.label, label_w - @intFromBool(r.group)), lx, y, if (r.group) theme.whichkey_group else theme.whichkey_command);
+    }
+}
+
 /// The current file's path inside its project (else as the buffer has it).
 fn projectPath(ed: *Editor, buf: []u8) []const u8 {
     const b = ed.buffer;
@@ -1882,6 +1925,25 @@ test "terminal mode: a popup over the cursor hides the terminal's cursor" {
     l = prepare(&ed, &font, 60 * Grid.cell_w, 12 * Grid.cell_h);
     draw(&ed, &font, theme, l);
     try std.testing.expect(grid.cursor != null);
+}
+
+test "key hints draw over the bottom right corner in a terminal" {
+    const Grid = @import("../tui/Grid.zig");
+    const gpa = std.testing.allocator;
+    var ed = try Editor.init(gpa, std.testing.io);
+    defer ed.deinit();
+    try ed.text().insert(gpa, 0, "one two\n");
+    var grid: Grid = .{};
+    defer grid.deinit(gpa);
+    try grid.resize(gpa, 80, 24);
+    gfx.grid = &grid;
+    defer gfx.grid = null;
+    var font = Font.cells();
+    const theme = Theme.get(ed.theme_index);
+    try ed.feed("d");
+    const l = prepare(&ed, &font, 80 * Grid.cell_w, 24 * Grid.cell_h);
+    draw(&ed, &font, theme, l);
+    try std.testing.expect(Editor.key_hints.shown(&ed));
 }
 
 /// Sticky context: the first lines of the scopes the top of the window is
