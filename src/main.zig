@@ -22,6 +22,19 @@ const resting = @import("editor/resting.zig");
 const row_model = @import("editor/row_model.zig");
 const version = @import("version.zig");
 
+// A crash in the terminal: the terminal put back before the crash prints.
+pub const panic = std.debug.FullPanic(crashPanic);
+fn crashPanic(msg: []const u8, first_trace_addr: ?usize) noreturn {
+    Tui.restoreAfterCrash();
+    std.debug.defaultPanic(msg, first_trace_addr);
+}
+pub const debug = struct {
+    pub fn handleSegfault(addr: ?usize, name: []const u8, ctx: ?std.debug.CpuContextPtr) noreturn {
+        Tui.restoreAfterCrash();
+        std.debug.defaultHandleSegfault(addr, name, ctx);
+    }
+};
+
 const usage =
     \\usage: zile [options] [file]
     \\

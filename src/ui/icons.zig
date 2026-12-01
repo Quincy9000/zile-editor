@@ -9,6 +9,12 @@ pub const Icon = struct {
     color: [3]u8,
 };
 
+/// An icon from a codepoint and "#rrggbb" (the leader menu has its own).
+pub fn make(comptime cp: u21, comptime color: []const u8) Icon {
+    @setEvalBranchQuota(100_000);
+    return comptime icon(cp, color);
+}
+
 fn icon(cp: u21, comptime color: []const u8) Icon {
     const b = struct {
         fn at(comptime s: []const u8, i: usize) u8 {

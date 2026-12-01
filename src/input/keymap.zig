@@ -431,8 +431,8 @@ const binding_table = [_]struct { []const Mode, []const u8, []const u8 }{
     // Resize mode: the menu stays open; h/j/k/l move a border that way.
     .{ N, "gd", "goto_definition" },
     .{ N, "K", "hover" },
-    // SPC q closes whatever is in front: the window, else the buffer, else
-    // the editor. SPC Q is for quitting with everything else open.
+    // SPC q q closes whatever is in front: the window, else the buffer, else
+    // the editor; SPC q s saves all and quits, SPC q k quits discarding.
 
     // Insert mode: unbound keys type.
     // mini.nvim operators: comment, replace with register, exchange, sort,
@@ -488,7 +488,6 @@ const binding_table = [_]struct { []const Mode, []const u8, []const u8 }{
     // SPC p, project.
     // SPC t, toggle (and the theme).
     // SPC a, ai.
-    // SPC Q, quit (shifted on purpose).
 
     .{ I, "<Esc>", "normal_mode" },
     .{ I, "<CR>", "completion_accept_or_newline" },

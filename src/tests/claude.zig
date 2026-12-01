@@ -137,7 +137,7 @@ test "claude: lock file, handshake, selection, mentions, openDiff accepted" {
     try testing.expect(std.mem.indexOf(u8, rejected, "DIFF_REJECTED") != null);
 }
 
-test "SPC q with the Claude panel: the last code window hides the panel first" {
+test "SPC q q with the Claude panel: the last code window hides the panel first" {
     var ed = try testEditor("code");
     defer ed.deinit();
     ed.windows.layout(.{ .w = 100, .h = 50 }, 1, 1);
@@ -150,11 +150,11 @@ test "SPC q with the Claude panel: the last code window hides the panel first" {
 
     try ed.feed("<cmd:window_close>"); // the last code window stays
     try testing.expectEqual(2, ed.window_list.items.len);
-    try ed.feed("<Space>q"); // hides the panel, not the code
+    try ed.feed("<Space>qq"); // hides the panel, not the code
     try testing.expectEqual(1, ed.window_list.items.len);
     try testing.expectEqual(code_window, ed.window);
     try testing.expect(!ed.should_quit);
-    try ed.feed("<Space>q"); // then on to buffers / quitting
+    try ed.feed("<Space>qq"); // then on to buffers / quitting
     try testing.expect(ed.should_quit);
 }
 

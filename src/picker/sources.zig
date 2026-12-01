@@ -22,6 +22,7 @@ const Items = @import("Items.zig");
 const Item = Items.Item;
 const commands = @import("../commands.zig");
 const keys = @import("../input/keys.zig");
+const icons = @import("../ui/icons.zig");
 const Syntax = @import("../syntax/Syntax.zig");
 const languages = @import("../syntax/languages.zig");
 const motions = @import("../core/motions.zig");
@@ -48,7 +49,7 @@ const git_ops = @import("../editor/git_ops.zig");
 const git_view = @import("../editor/git_view.zig");
 const lsp_actions = @import("../editor/lsp_actions.zig");
 
-pub const Kind = enum { files, buffers, commands, lines, grep, locations, diagnostics, symbols, git_actions, git_branches, git_changes, git_hunks, git_log, git_commit_files, confirm_delete, browse, jumps, run_errors, projects, open_in, quickfix, recent, todos, themes, messages, start, confirm_remove, runner, registers, marks, undo, help, pickers, files_anywhere, folders_anywhere, code_actions, workspace_symbols, todo_tags, man, frecent, windows, toggles, code_menu, leader, leader_projects, leader_claude, leader_quit, claude_commands, claude_models, claude_modes, claude_efforts, claude_usage, claude_sessions, files_global, debug, stored_data, ai_backends, chat_backends };
+pub const Kind = enum { files, buffers, commands, lines, grep, locations, diagnostics, symbols, git_actions, git_branches, git_changes, git_hunks, git_log, git_commit_files, confirm_delete, browse, jumps, run_errors, projects, open_in, quickfix, recent, todos, themes, messages, start, confirm_remove, runner, registers, marks, undo, help, pickers, files_anywhere, folders_anywhere, code_actions, workspace_symbols, todo_tags, man, frecent, windows, toggles, code_menu, leader, leader_projects, leader_claude, leader_close, claude_commands, claude_models, claude_modes, claude_efforts, claude_usage, claude_sessions, files_global, debug, stored_data, ai_backends, chat_backends };
 
 fn Impl(comptime kind: Kind) type {
     return switch (kind) {
@@ -106,7 +107,7 @@ fn Impl(comptime kind: Kind) type {
         .chat_backends => ChatBackends,
         .claude_usage => ClaudeList(.usage),
         .claude_sessions => ClaudeList(.sessions),
-        .leader_quit => QuitMenu,
+        .leader_close => CloseMenu,
         .files_global => GlobalFiles,
         .debug => Debug,
         .stored_data => StoredDataList,
@@ -374,7 +375,28 @@ fn command(comptime name: []const u8) *const fn (*Editor, ?Item) anyerror!void {
 }
 
 /// A menu row: its key, what it says, the command it runs.
-const MenuEntry = struct { key: u8, label: []const u8, command: []const u8 };
+const MenuEntry = struct { key: u8, label: []const u8, command: []const u8, icon: ?icons.Icon = null };
+
+/// A menu row's icon (drawn in front of its text), if it has one.
+pub fn itemIcon(kind: Kind, id: u32) ?icons.Icon {
+    return switch (kind) {
+        inline else => |k| if (@hasDecl(Impl(k), "menu_entries"))
+            (if (id < Impl(k).menu_entries.len) Impl(k).menu_entries[id].icon else null)
+        else
+            null,
+    };
+}
+
+/// A menu icon: a Nerd Font glyph in one of the theme's accent colours.
+const ic = icons.make;
+const blue = "#82aaff";
+const cyan = "#7fdbca";
+const green = "#addb67";
+const yellow = "#ecc48d";
+const orange = "#f78c6c";
+const red = "#ef5350";
+const purple = "#c792ea";
+const grey = "#8a8da5";
 
 /// A menu as a picker: every row is a command; its key (shown beside it)
 /// runs it at once, or type to filter and Enter.
@@ -414,31 +436,30 @@ fn Menu(comptime menu_title: []const u8, comptime entries: []const MenuEntry) ty
 /// `SPC`: the leader is a menu. Every row's key is the key it always had, so
 /// `SPC b` is still buffers; `/` here is a row (grep), so `i` filters.
 const Leader = Menu("Leader", &.{
-    .{ .key = ' ', .label = "Files", .command = "find_file" },
-    .{ .key = 'b', .label = "Buffers", .command = "switch_buffer" },
-    .{ .key = '/', .label = "Search the project (grep, C-r replace)", .command = "search_project" },
-    .{ .key = 'c', .label = "Change across the project (find and replace, regex)", .command = "replace_project" },
-    .{ .key = '.', .label = "Explore this folder", .command = "browse_files" },
-    .{ .key = 'f', .label = "Find: every other picker", .command = "all_pickers" },
-    .{ .key = 'l', .label = "Code", .command = "code_menu" },
-    .{ .key = 'r', .label = "Run (under gdb with breakpoints; C-Enter: always)", .command = "run_runner" },
-    .{ .key = 'd', .label = "Debug (stack, stepping, breakpoints)", .command = "debug_menu" },
-    .{ .key = ';', .label = "Run a shell command", .command = "run_shell" },
-    .{ .key = 'g', .label = "Git (changes; C-t: files, history, branches)", .command = "git_changes" },
-    .{ .key = 'w', .label = "Windows", .command = "pick_windows" },
-    .{ .key = 't', .label = "Toggles", .command = "pick_toggles" },
-    .{ .key = 'o', .label = "Options: your config.zon (saving it applies it)", .command = "settings" },
-    .{ .key = 'p', .label = "Projects (and their sessions)", .command = "switch_project" },
-    .{ .key = 'a', .label = "AI (Claude, DeepSeek)", .command = "claude_menu" },
-    .{ .key = 'n', .label = "Notes: the scratch pads", .command = "toggle_scratch" },
-    .{ .key = 'm', .label = "Bookmarks (m and a key makes one)", .command = "pick_mark" },
-    .{ .key = 'j', .label = "Jumps (the places you jumped from)", .command = "jump_list" },
-    .{ .key = 'x', .label = "Errors and warnings in the project", .command = "list_diagnostics" },
-    .{ .key = '\'', .label = "Resume the last picker", .command = "resume_picker" },
-    .{ .key = ',', .label = "Last jump (again: back)", .command = "jump_toggle" },
-    .{ .key = 's', .label = "Save", .command = "save_file" },
-    .{ .key = 'q', .label = "Close (window, buffer, editor)", .command = "smart_close" },
-    .{ .key = 'Q', .label = "Quit", .command = "quit_menu" },
+    .{ .key = ' ', .label = "Files", .command = "find_file", .icon = ic(0xF0C5, blue) },
+    .{ .key = 'b', .label = "Buffers", .command = "switch_buffer", .icon = ic(0xF03A, blue) },
+    .{ .key = '/', .label = "Search the project (grep, C-r replace)", .command = "search_project", .icon = ic(0xF002, cyan) },
+    .{ .key = 'c', .label = "Change across the project (find and replace, regex)", .command = "replace_project", .icon = ic(0xF0EC, cyan) },
+    .{ .key = '.', .label = "Explore this folder", .command = "browse_files", .icon = ic(0xF07C, yellow) },
+    .{ .key = 'f', .label = "Find: every other picker", .command = "all_pickers", .icon = ic(0xF0B0, cyan) },
+    .{ .key = 'l', .label = "Code", .command = "code_menu", .icon = ic(0xF121, purple) },
+    .{ .key = 'r', .label = "Run (under gdb with breakpoints; C-Enter: always)", .command = "run_runner", .icon = ic(0xF04B, green) },
+    .{ .key = 'd', .label = "Debug (stack, stepping, breakpoints)", .command = "debug_menu", .icon = ic(0xF188, red) },
+    .{ .key = ';', .label = "Run a shell command", .command = "run_shell", .icon = ic(0xF120, green) },
+    .{ .key = 'g', .label = "Git (changes; C-t: files, history, branches)", .command = "git_changes", .icon = ic(0xF1D3, orange) },
+    .{ .key = 'w', .label = "Windows", .command = "pick_windows", .icon = ic(0xF2D2, blue) },
+    .{ .key = 't', .label = "Toggles", .command = "pick_toggles", .icon = ic(0xF205, green) },
+    .{ .key = 'o', .label = "Options: your config.zon (saving it applies it)", .command = "settings", .icon = ic(0xF013, grey) },
+    .{ .key = 'p', .label = "Projects (and their sessions)", .command = "switch_project", .icon = ic(0xF0B1, yellow) },
+    .{ .key = 'a', .label = "AI (Claude, DeepSeek)", .command = "claude_menu", .icon = ic(0xF06A9, purple) },
+    .{ .key = 'n', .label = "Notes: the scratch pads", .command = "toggle_scratch", .icon = ic(0xF249, yellow) },
+    .{ .key = 'm', .label = "Bookmarks (m and a key makes one)", .command = "pick_mark", .icon = ic(0xF02E, orange) },
+    .{ .key = 'j', .label = "Jumps (the places you jumped from)", .command = "jump_list", .icon = ic(0xF064, cyan) },
+    .{ .key = 'x', .label = "Errors and warnings in the project", .command = "list_diagnostics", .icon = ic(0xF071, red) },
+    .{ .key = '\'', .label = "Resume the last picker", .command = "resume_picker", .icon = ic(0xF1DA, grey) },
+    .{ .key = ',', .label = "Last jump (again: back)", .command = "jump_toggle", .icon = ic(0xF0E2, cyan) },
+    .{ .key = 's', .label = "Save", .command = "save_file", .icon = ic(0xF0C7, green) },
+    .{ .key = 'q', .label = "Quit (q smart, s save all, k kill all)", .command = "close_menu", .icon = ic(0xF011, red) },
 });
 
 /// `SPC p`.
@@ -579,10 +600,11 @@ const ChatBackends = struct {
     }
 };
 
-/// `SPC Q`.
-const QuitMenu = Menu("Quit", &.{
-    .{ .key = 's', .label = "Save all and quit", .command = "save_and_quit" },
-    .{ .key = 'Q', .label = "Quit without saving", .command = "quit_without_saving" },
+/// `SPC q`.
+const CloseMenu = Menu("Quit", &.{
+    .{ .key = 'q', .label = "Smart quit (window, else buffer, else zile)", .command = "smart_close", .icon = ic(0xF0EB, yellow) },
+    .{ .key = 's', .label = "Save all and quit", .command = "save_and_quit", .icon = ic(0xF0C7, green) },
+    .{ .key = 'k', .label = "Kill all and quit (unsaved changes are lost)", .command = "quit_without_saving", .icon = ic(0xF068C, red) },
 });
 
 /// The menus and the keys that reach them, for the keys picker.
@@ -591,7 +613,7 @@ const menus = [_]struct { []const u8, []const MenuEntry }{
     .{ "SPC f ", Pickers.menu_entries },
     .{ "SPC l ", CodeMenu.menu_entries },
     .{ "SPC a ", ClaudeMenu.menu_entries },
-    .{ "SPC Q ", QuitMenu.menu_entries },
+    .{ "SPC q ", CloseMenu.menu_entries },
 };
 
 /// `SPC l`: everything about the code under the cursor.

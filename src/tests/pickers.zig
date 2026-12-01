@@ -11,17 +11,6 @@ const testEditor = support.testEditor;
 const expectText = support.expectText;
 const settlePicker = support.settlePicker;
 
-test "leader menus: quit refuses unsaved changes, SPC Q Q forces" {
-    var ed = try testEditor("x");
-    defer ed.deinit();
-    try ed.feed("ia<Esc><Space>Q");
-    try testing.expectEqual(.leader_quit, ed.picker.?.kind); // the quit menu
-    try ed.feed("<Esc><Space>q"); // smart close, last buffer: quit, but it's unsaved
-    try testing.expect(!ed.should_quit);
-    try testing.expectEqual(.err, ed.message.kind);
-    try ed.feed("<Space>QQ");
-    try testing.expect(ed.should_quit);
-}
 
 test "leader menu: rows keep their keys; a selection survives the menus" {
     var ed = try testEditor("hello world");
@@ -52,6 +41,17 @@ test "escape leaves the leader menu" {
     try testing.expectEqual(null, ed.picker);
     try ed.feed("x"); // a plain command works again
     try expectText(&ed, "bc");
+}
+
+test "SPC q: a quit menu; q is smart quit, k kills all and quits" {
+    var ed = try testEditor("x");
+    defer ed.deinit();
+    try ed.feed("ia<Esc><Space>q");
+    try testing.expectEqual(.leader_close, ed.picker.?.kind);
+    try ed.feed("q"); // smart quit: unsaved, so it refuses
+    try testing.expect(!ed.should_quit);
+    try ed.feed("<Space>qk"); // kill all: quits anyway
+    try testing.expect(ed.should_quit);
 }
 
 test "command picker: fuzzy search and accept" {

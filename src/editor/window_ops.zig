@@ -128,7 +128,7 @@ pub fn closeWindow(ed: *Editor) void {
     ed.buffer.saved = .{ .cursor = ed.view.cursor, .top = ed.view.top, .left = ed.view.left };
     ed.zoom = null;
     const target = ed.windows.close(closing) orelse
-        return ed.setMessage(.info, "this is the last window (SPC q closes the buffer, then quits)", .{});
+        return ed.setMessage(.info, "this is the last window (SPC q q closes the buffer, then quits)", .{});
     refreshWindowList(ed);
     loadWindow(ed, target);
     // A shell window's shell ends with it (the Claude panel just hides).

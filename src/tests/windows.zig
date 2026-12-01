@@ -10,20 +10,20 @@ const testEditor = support.testEditor;
 const expectText = support.expectText;
 const settlePicker = support.settlePicker;
 
-test "SPC q: closes the window, then buffers, then the editor" {
+test "SPC q q: closes the window, then buffers, then the editor" {
     var ed = try testEditor("");
     defer ed.deinit();
     ed.windows.layout(.{ .w = 100, .h = 50 }, 1, 1);
     try ed.openFile("zile-test-a.txt");
     try ed.openFile("zile-test-b.txt");
     try ed.feed("<cmd:split_right>");
-    try ed.feed("<Space>q"); // two windows: the focused one goes
+    try ed.feed("<Space>qq"); // two windows: the focused one goes
     try testing.expectEqual(1, ed.window_list.items.len);
     try testing.expectEqual(2, ed.buffers.items.len);
-    try ed.feed("<Space>q"); // one window, two buffers: the buffer goes
+    try ed.feed("<Space>qq"); // one window, two buffers: the buffer goes
     try testing.expectEqual(1, ed.buffers.items.len);
     try testing.expect(!ed.should_quit);
-    try ed.feed("<Space>q"); // last of everything: quit
+    try ed.feed("<Space>qq"); // last of everything: quit
     try testing.expect(ed.should_quit);
 }
 
@@ -160,7 +160,7 @@ test "a scratch pad named for what it is (q.sql) is a file of that kind; r renam
     try testing.expectEqualStrings("notes.sql", ed.pad_list.pads.items[p.sel].name);
 }
 
-test "SPC Q s saves every modified buffer, then quits; SPC q checks all buffers" {
+test "SPC q s saves every modified buffer, then quits; SPC q q checks all buffers" {
     const gpa = testing.allocator;
     const io = testing.io;
     var tmp = testing.tmpDir(.{});
@@ -178,9 +178,9 @@ test "SPC Q s saves every modified buffer, then quits; SPC q checks all buffers"
     try ed.feed("ialpha<Esc>");
     try ed.openFile(b);
     try ed.feed("ibeta<Esc>[b"); // back to a.txt, which is saved? no: both modified
-    try ed.feed("<Space>q");
+    try ed.feed("<Space>qq");
     try testing.expect(!ed.should_quit); // a.txt is unsaved: not closed
-    try ed.feed("<Space>Qs");
+    try ed.feed("<Space>qs");
     try testing.expect(ed.should_quit);
 
     const saved_a = try tmp.dir.readFileAlloc(io, "a.txt", gpa, .limited(64));

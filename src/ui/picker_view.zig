@@ -52,7 +52,16 @@ fn listRows(font: *const Font, l: render.Layout) usize {
 pub fn draw(p: *Picker, font: *const Font, theme: *const Theme, l: render.Layout) void {
     const cw = font.cell_w;
     const ch = font.cell_h;
-    const d = dock(font, l, listRows(font, l));
+    const d = blk: {
+        const d0 = dock(font, l, listRows(font, l));
+        // A menu is as tall as its rows (when the window has room): no
+        // scrolling to find a key. The query line, the rows, the key bar.
+        const menu_rows = sources.rowKeys(p.kind).len;
+        if (menu_rows == 0) break :blk d0;
+        const bar0: usize = if (actionBar(p)) actionBarLines(p, font, theme, d0.bx, 0, d0.cols, 0) else 0;
+        const want = 1 + menu_rows + bar0;
+        break :blk if (want > d0.rows) dock(font, l, want) else d0;
+    };
     const box_cols = d.cols;
     const box_rows = d.rows;
     const bx = d.bx;
@@ -304,7 +313,12 @@ fn drawList(p: *Picker, font: *const Font, theme: *const Theme, x0: f32, y0: f32
             font.drawCodepoint(ic.cp, tx, y, .{ .r = ic.color[0], .g = ic.color[1], .b = ic.color[2], .a = 255 });
             text_x += cw * 2;
             avail -= 2;
-        }
+        } else if (sources.itemIcon(p.kind, item.id)) |mi| if (p.ed.options.icons and font.has_icons and avail > 4) {
+            // A menu row's own icon: what the row opens.
+            font.drawCodepoint(mi.cp, tx, y, .{ .r = mi.color[0], .g = mi.color[1], .b = mi.color[2], .a = 255 });
+            text_x += cw * 2;
+            avail -= 2;
+        };
         // Prose reads from its start; paths keep their end (the file name).
         const prose = switch (p.kind) {
             .todos, .messages, .quickfix, .registers, .marks, .undo, .help, .runner => true,

@@ -60,6 +60,26 @@ fn termSize(tty: bool) [2]usize {
     return .{ 120, 40 };
 }
 
+/// What a crash has to undo of the terminal (`restoreAfterCrash`).
+var crash_state: enum { none, early, raw } = .none;
+var crash_termios: std.c.termios = undefined;
+const leave_sequence = "\x1b]22;default\x1b\\\x1b[?1004l\x1b[?1006l\x1b[?1003l\x1b[?2004l\x1b[<u\x1b[0 q\x1b[?25h\x1b[?1049l";
+
+/// A crash (panic or segfault): the terminal back as it was (its own screen,
+/// the cursor, no mouse or key reports, line mode) before the crash is
+/// printed, so the shell works after and the trace reads.
+pub fn restoreAfterCrash() void {
+    switch (crash_state) {
+        .none => {},
+        .early => writeAll("\x1b[?25h\x1b[?1049l"),
+        .raw => {
+            writeAll(leave_sequence);
+            _ = std.c.tcsetattr(stdin, .FLUSH, &crash_termios);
+        },
+    }
+    crash_state = .none;
+}
+
 pub fn run(gpa: Allocator, io: Io, ed: *Editor, opts: Options) !void {
     const tty = std.c.isatty(stdin) == 1 and std.c.isatty(stdout) == 1;
     if (!tty and opts.test_keys == null) return error.NotATerminal;
@@ -83,14 +103,17 @@ pub fn run(gpa: Allocator, io: Io, ed: *Editor, opts: Options) !void {
         raw.cc[@intFromEnum(std.c.V.MIN)] = 1;
         raw.cc[@intFromEnum(std.c.V.TIME)] = 0;
         _ = std.c.tcsetattr(stdin, .FLUSH, &raw);
+        crash_termios = saved;
+        crash_state = .raw;
         // Alternate screen, kitty keys (disambiguate), bracketed paste,
         // mouse clicks, drags and wheel (SGR), focus reports (autosave),
         // cursor hidden while drawing.
         writeAll("\x1b[?1049h\x1b[>1u\x1b[?2004h\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[?25l");
     }
     defer if (tty) {
-        writeAll("\x1b]22;default\x1b\\\x1b[?1004l\x1b[?1006l\x1b[?1003l\x1b[?2004l\x1b[<u\x1b[0 q\x1b[?25h\x1b[?1049l");
+        writeAll(leave_sequence);
         _ = std.c.tcsetattr(stdin, .FLUSH, &saved);
+        crash_state = .none;
     };
 
     if (std.c.pipe(&wake_fds) != 0) return error.Pipe;
@@ -378,11 +401,13 @@ fn frame(gpa: Allocator, out: *std.ArrayList(u8), g: *const Grid, prev: []const 
 pub fn enterEarly() bool {
     if (std.c.isatty(stdin) != 1 or std.c.isatty(stdout) != 1) return false;
     writeAll("\x1b[?1049h\x1b[?25l\x1b[2J");
+    crash_state = .early;
     return true;
 }
 
 pub fn leaveEarly() void {
     writeAll("\x1b[?25h\x1b[?1049l");
+    crash_state = .none;
 }
 
 fn writeAll(bytes: []const u8) void {

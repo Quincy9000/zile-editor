@@ -270,7 +270,7 @@ const base = [_]Command{
     .{ .name = "leader_menu", .doc = "Leader menu (everything)", .run = openPicker(.leader), .once = true },
     .{ .name = "projects_menu", .doc = "Projects and sessions", .run = openPicker(.leader_projects) },
     .{ .name = "claude_menu", .doc = "AI (Claude, DeepSeek)", .run = openPicker(.leader_claude) },
-    .{ .name = "quit_menu", .doc = "Quit", .run = openPicker(.leader_quit) },
+    .{ .name = "close_menu", .doc = "Quit (smart, save all, kill all)", .run = openPicker(.leader_close) },
     .{ .name = "code_menu", .doc = "Code (rename, actions, format, definitions, symbols...)", .run = openPicker(.code_menu) },
     .{ .name = "git_commit", .doc = "Commit all changes", .run = gitAction(.commit), .needs = "git" },
     .{ .name = "git_push", .doc = "Push", .run = gitAction(.push), .needs = "git" },
@@ -2004,7 +2004,7 @@ fn repeatChange(c: Context) !void {
 }
 
 fn recordMacro(c: Context) !void {
-    // `QQ` quits at once, unsaved changes or not (like `SPC Q Q`). Macros
+    // `QQ` quits at once, unsaved changes or not (like `SPC q k`). Macros
     // record into lower-case registers: `Qq` is the one for register q.
     if (c.char == 'Q') return quitWithoutSaving(c);
     code_motion.startMacro(c.ed, c.char);
@@ -2559,7 +2559,7 @@ fn fileCmd(comptime action: enum { new, save_as, rename, copy, delete, yank_path
     }.run;
 }
 
-/// `SPC q`: closes the focused window if there are several code windows (or
+/// `SPC q q`: closes the focused window if there are several code windows (or
 /// it's a terminal panel), else hides the panel, else closes the current
 /// buffer if there are several, else the editor.
 fn smartClose(c: Context) !void {
@@ -2588,7 +2588,7 @@ fn smartClose(c: Context) !void {
 fn quit(c: Context) !void {
     const ed = c.ed;
     for (ed.buffers.items) |b| if (b.modified) {
-        ed.setMessage(.err, "\"{s}\" has unsaved changes: SPC Q s saves all and quits, SPC Q Q discards", .{b.displayName()});
+        ed.setMessage(.err, "\"{s}\" has unsaved changes: SPC q s saves all and quits, SPC q k discards", .{b.displayName()});
         return;
     };
     ed.should_quit = true;
