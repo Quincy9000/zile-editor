@@ -5,6 +5,7 @@ const testing = std.testing;
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const project_ops = @import("../editor/project_ops.zig");
+const git_ops = @import("../editor/git_ops.zig");
 const row_model = @import("../editor/row_model.zig");
 const Editor = @import("../Editor.zig");
 const Mode = Editor.Mode;
@@ -185,6 +186,51 @@ test "git: commit from the editor in a real repository" {
     const log = try git(dir, &.{ "log", "--format=%s" });
     defer gpa.free(log);
     try testing.expectEqualStrings("first commit\n", log);
+}
+
+test "git: a commit made outside the editor clears the changes it took" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [Io.Dir.max_path_bytes]u8 = undefined;
+    const dir = dir_buf[0..try tmp.dir.realPath(io, &dir_buf)];
+    const git = struct {
+        fn run(d: []const u8, args: []const []const u8) !void {
+            var argv: std.ArrayList([]const u8) = .empty;
+            defer argv.deinit(testing.allocator);
+            try argv.appendSlice(testing.allocator, &.{ "git", "-C", d });
+            try argv.appendSlice(testing.allocator, args);
+            const r = try std.process.run(testing.allocator, testing.io, .{ .argv = argv.items });
+            testing.allocator.free(r.stderr);
+            testing.allocator.free(r.stdout);
+        }
+    }.run;
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "one\n" });
+    for ([_][]const []const u8{
+        &.{ "init", "-q", "-b", "main" },
+        &.{ "config", "user.email", "test@example.com" },
+        &.{ "config", "user.name", "Test" },
+        &.{ "add", "a.txt" },
+        &.{ "commit", "-q", "-m", "first" },
+    }) |args| try git(dir, args);
+
+    var ed = try testEditor("");
+    defer ed.deinit();
+    const file = try std.fmt.allocPrint(gpa, "{s}/a.txt", .{dir});
+    defer gpa.free(file);
+    try ed.openFile(file);
+    git_ops.checkHeads(&ed);
+    try ed.feed("otwo<Esc><cmd:save_file>");
+    git_ops.updateGit(&ed);
+    try testing.expectEqual(1, ed.buffer.git.?.hunks.items.len);
+    // Nothing moved: nothing changes.
+    git_ops.checkHeads(&ed);
+    try testing.expectEqual(1, ed.buffer.git.?.hunks.items.len);
+    // Committed from a terminal: the line is in HEAD now, no longer a change.
+    try git(dir, &.{ "commit", "-q", "-am", "second" });
+    git_ops.checkHeads(&ed);
+    try testing.expectEqual(0, ed.buffer.git.?.hunks.items.len);
 }
 
 test "ghost lines: o and O open a line in the text next to them" {

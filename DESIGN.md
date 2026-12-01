@@ -80,7 +80,7 @@ the row, `/` types to filter.
 | `SPC d` | Debug | gdb: see Debugger below |
 | `SPC t` | toggles | every setting with its on / off state; Enter flips it and the list stays; colour scheme, text size |
 | `SPC l` | code (menu) | `.` rename, `r` references, `a` actions, `f` format, `d` definition, `i` implementations, `k` docs, `l` symbols (`C-t`: project), `w` project symbols, `x` errors, `c` colour wheel, `m` man pages, `t` todo tag, `W` trim whitespace |
-| `SPC r` | runner | your commands, newest first: Enter runs, type a new one; `e` / `C-e` edit, `x` / `C-x` forget, `c` multi-line, `.` again, `o` output, `E` errors, `t` terminal, `T` terminal here |
+| `SPC r` | runner | your commands, newest first: Enter runs, type a new one; `e` / `C-e` edit, `c` / `C-w` the command run after each save (a prompt; empty: none), `C` stops it, `x` / `C-x` forget, `.` again, `o` output, `E` errors, `t` terminal, `T` terminal here |
 | `SPC g` | Git: changed files | Enter opens one; `c` commit all, `p` push, `P` pull, `b` branches, `r` restore the change at the cursor, `l` this line's commit, `R` remote URL, `u` reload HEAD, `i` git init |
 | `SPC /` | Search | `C-t` scopes: project · this file · todos; `C-r` replace across the project (`SPC c`) |
 | `SPC c` | Change | find and replace across the project: two fields, live preview, `C-r` regex, `C-b` whole words |
@@ -181,7 +181,8 @@ The table below is the history of what was built, with its keys in this layout.
 | `SPC ;` | run any shell command: a one-line prompt that starts empty; what runs is not remembered as the runner's command | done |
 | `SPC r r`, `SPC ;`, `SPC r t` / `w` | commands run in the folder of the code you are in: from the current file's folder up to its project root, the nearest folder with a build file (build.zig, Makefile, Cargo.toml, ...), else the project root; a file in no project runs in its own folder. Paths in a run's errors are relative to it |
 | `SPC r r` | code runner (now a picker: this project's commands, newest first; Enter runs the last again, `Tab` puts the selected command in the query line to add to or cut down before running it, typed text is a new command and stays the first row, `x` forgets one). Formerly: prompt prefilled with this project's last command (remembered across restarts), so `<CR>` runs it again | done |
-| `SPC r c` | command editor: a floating vim buffer (any number of lines, full editing: motions, operators, surround, multicursor, undo); starts in insert mode; in normal mode `<CR>` runs it via `$SHELL -c`, `<Esc>` cancels; leader menus wait until it closes | done |
+| `SPC r c` | the command run after each save in this project (one-line prompt, the current one filled in; empty: none); `SPC r C` clears it. The command editor is `SPC ;` / `e` in `SPC r` | done |
+| `SPC ;` | command editor: a floating vim buffer (any number of lines, full editing: motions, operators, surround, multicursor, undo); starts in insert mode; in normal mode `<CR>` runs it via `$SHELL -c`, `<Esc>` cancels; leader menus wait until it closes | done |
 | `SPC r .` / `SPC r .`, `SPC r o` | run the runner command again without asking; show the last run | done |
 | in a finished run | `r` run again, `e` errors in the quickfix panel, `q` / `<Esc>` close, `j` / `k` scroll | done |
 | `SPC r e` | errors from the last run (`path:line:col` from zig/gcc/clang/go, rust `-->`, python `File "…", line N`) in the quickfix panel | done |

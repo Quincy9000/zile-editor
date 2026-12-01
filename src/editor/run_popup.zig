@@ -316,7 +316,7 @@ pub fn termKey(ed: *Editor, t: *Terminal, ev: KeyEvent) void {
     t.sendKey(ev);
 }
 
-/// `SPC r c`: opens the command editor, a floating vim buffer for the
+/// `SPC ;` (`e` in `SPC r`): opens the command editor, a floating vim buffer for the
 /// command (any number of lines). Insert mode first; in normal mode <CR>
 /// runs it and <Esc> cancels.
 pub fn openCommandEditor(ed: *Editor) !void {
@@ -463,7 +463,7 @@ pub fn cmdFloatKey(ed: *Editor, ev: KeyEvent) bool {
 /// The code runner.s prompt, prefilled with the last command.
 /// `SPC r`: the runner, a picker of this project's commands, newest
 /// first (Enter runs the last one again); typing a new one runs that.
-/// `SPC r c`: the multi-line command editor.
+/// Otherwise: the multi-line command editor.
 pub fn runPrompt(ed: *Editor, runner: bool) !void {
     if (!runner) return openCommandEditor(ed);
     try ed.openPicker(.runner, "");
@@ -537,7 +537,11 @@ pub fn runMemoryPath(ed: *Editor) ?[]const u8 {
 /// borrow the commands of whatever project you were in before. No file: the
 /// current project. The caller frees it.
 pub fn runKey(ed: *Editor) ![]u8 {
-    const b = ed.buffer;
+    return runKeyFor(ed, ed.buffer);
+}
+
+/// `runKey` for buffer `b`'s file. The caller frees it.
+fn runKeyFor(ed: *Editor, b: *const Buffer) ![]u8 {
     if (b.project) |p| return ed.gpa.dupe(u8, p.root);
     if (b.path) |path| {
         const abs = try ed.absolutePath(path);
@@ -545,6 +549,68 @@ pub fn runKey(ed: *Editor) ![]u8 {
         return ed.gpa.dupe(u8, std.fs.path.dirname(abs) orelse abs);
     }
     return ed.gpa.dupe(u8, project_ops.projectRoot(ed));
+}
+
+/// The run on save: one command per project (kept like the runner's, in
+/// `on-save-commands`) that runs in the popup each time you save a file of
+/// that project. `w` in `SPC r` sets it, or turns it off.
+fn onSavePath(ed: *Editor) ?[]u8 {
+    const runs = runMemoryPath(ed) orelse return null;
+    return std.fs.path.join(ed.gpa, &.{ std.fs.path.dirname(runs) orelse ".", "on-save-commands" }) catch null;
+}
+
+/// The command that runs when `b` is saved, if its project has one. Caller
+/// frees.
+pub fn onSaveCommand(ed: *Editor, b: *const Buffer) ?[]u8 {
+    const path = onSavePath(ed) orelse return null;
+    defer ed.gpa.free(path);
+    const key = runKeyFor(ed, b) catch return null;
+    defer ed.gpa.free(key);
+    return RunMemory.load(ed.gpa, ed.io, path, key);
+}
+
+/// `c` in `SPC r`: asks for the command that runs after each save here,
+/// the one there is now in the box.
+pub fn askOnSave(ed: *Editor) void {
+    const now = onSaveCommand(ed, ed.buffer);
+    defer if (now) |c| ed.gpa.free(c);
+    prompts.startSearch(ed, true, .run_on_save);
+    if (now) |c| ed.search_prompt.?.input.set(ed.gpa, c) catch {};
+}
+
+/// The command was typed: it runs on each save in this project, replacing
+/// the one that did; empty, nothing does.
+pub fn finishOnSave(ed: *Editor) !void {
+    const raw = try git_ops.takePromptText(ed) orelse return;
+    defer ed.gpa.free(raw);
+    try setOnSave(ed, std.mem.trim(u8, raw, " \t"));
+}
+
+/// `C` in `SPC r`: nothing runs on save here any more.
+pub fn clearOnSave(ed: *Editor) !void {
+    try setOnSave(ed, "");
+}
+
+/// This project's on-save command becomes `cmd` (empty: none).
+fn setOnSave(ed: *Editor, cmd: []const u8) !void {
+    const path = onSavePath(ed) orelse return ed.setMessage(.err, "no state folder ($HOME is not set)", .{});
+    defer ed.gpa.free(path);
+    const key = try runKeyFor(ed, ed.buffer);
+    defer ed.gpa.free(key);
+    if (RunMemory.load(ed.gpa, ed.io, path, key)) |old| {
+        defer ed.gpa.free(old);
+        RunMemory.forget(ed.gpa, ed.io, path, key, old);
+    }
+    if (cmd.len == 0) return ed.setMessage(.info, "nothing runs on save now", .{});
+    RunMemory.save(ed.gpa, ed.io, path, key, cmd);
+    ed.setMessage(.info, "on save: {s}", .{cmd});
+}
+
+/// After `b` is saved: its project's on-save command, in the popup.
+pub fn runOnSave(ed: *Editor, b: *const Buffer) void {
+    const cmd = onSaveCommand(ed, b) orelse return;
+    defer ed.gpa.free(cmd);
+    startRunThen(ed, cmd, false) catch |err| ed.setMessage(.err, "on save: could not run \"{s}\": {s}", .{ cmd, @errorName(err) });
 }
 
 /// The remembered runner command for here. Caller frees.
@@ -658,12 +724,18 @@ pub fn rerun(ed: *Editor) !void {
 /// Saves open files, then runs `cmd` through the user's shell in the popup
 /// (replacing the previous run, stopping it if it is still going).
 pub fn startRun(ed: *Editor, cmd: []const u8) !void {
+    return startRunThen(ed, cmd, true);
+}
+
+/// `startRun`, saving the open files first or not (the run on save: only
+/// what you saved is saved).
+fn startRunThen(ed: *Editor, cmd: []const u8, save_first: bool) !void {
     // A run replaces the debugging session (its terminal is the popup's).
     debugging.end(ed);
     debugging.cancelSearch(ed);
     if (ed.dbg.plan) |pl| pl.deinit(ed.gpa);
     ed.dbg.plan = null;
-    for (ed.buffers.items) |b| if (b.modified and b.path != null) {
+    if (save_first) for (ed.buffers.items) |b| if (b.modified and b.path != null) {
         _ = b.save(ed.gpa, ed.io) catch {};
         if (lsp_ops.lspFor(ed, b)) |l| l.didSave(b);
     };

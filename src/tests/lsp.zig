@@ -257,13 +257,13 @@ test "completion: members whose edit replaces the dot too (the TypeScript server
     try testing.expectEqual(3, completion_ops.completionShown(&ed).?.shown.items.len);
     try ed.feed("fl<CR>");
     try expectText(&ed, "const q = grid.flatMap");
-    // `(` with part of a member typed takes it, dot and all in place.
+    // Tab with part of a member typed takes it, dot and all in place.
     var call = try testEditorAs("x.tsx", "const q = grid");
     defer call.deinit();
     try call.feed("A.");
     try completion_ops.showCompletion(&call, call.buffer, call.view.cursor, reply.value);
-    try call.feed("con(");
-    try expectText(&call, "const q = grid.concat()");
+    try call.feed("con<Tab>");
+    try expectText(&call, "const q = grid.concat");
     // `(` right after the dot, nothing of a name typed: a bracket, not the
     // first member.
     var bare = try testEditorAs("x.tsx", "const q = grid");
@@ -872,7 +872,7 @@ test "inlay hints: a click lands on the character it looks like it is on" {
     try testing.expectEqual(7, ed.view.cursor);
 }
 
-test "completion: ( takes the selected suggestion's name, then opens the call" {
+test "completion: only Tab and Enter take a suggestion; ( is just a bracket" {
     const gpa = testing.allocator;
     var ed = try testEditor("");
     defer ed.deinit();
@@ -884,18 +884,7 @@ test "completion: ( takes the selected suggestion's name, then opens the call" {
     try completion_ops.showCompletion(&ed, ed.buffer, 0, reply.value);
     try testing.expectEqual(1, completion_ops.completionShown(&ed).?.shown.items.len);
     try ed.feed("(");
-    try expectText(&ed, "drawText()");
-    try testing.expectEqual(9, ed.view.cursor); // inside the parentheses
-    try testing.expectEqual(null, ed.completion);
-    // A plain item works the same; nothing to take when nothing matches.
-    try ed.feed("<Esc>Soth");
-    try completion_ops.showCompletion(&ed, ed.buffer, 0, reply.value);
-    try ed.feed("(");
-    try expectText(&ed, "other()");
-    try ed.feed("<Esc>Szzz");
-    try completion_ops.showCompletion(&ed, ed.buffer, 0, reply.value);
-    try ed.feed("(");
-    try expectText(&ed, "zzz()");
+    try expectText(&ed, "drawtex()");
 }
 
 test "completion: the exact name first, then shorter names, whatever order the server sent" {
@@ -985,8 +974,9 @@ test "diagnostics: a long message wraps onto rows under its line, which j skips"
     try testing.expectEqual(1, ed.cursorLine());
     try ed.feed("k");
     try testing.expectEqual(0, ed.cursorLine());
-    // Off: no rows.
+    // Off: no rows (but the cursor's line's, under it).
     ed.options.diagnostic_text = false;
+    try ed.feed("j");
     try testing.expectEqual(1, row_model.subRows(&ed, 0));
 }
 
@@ -1020,7 +1010,7 @@ test "diagnostics: the mouse resting on one (or its message) finds it after a mo
     try testing.expectEqual(0, borders.hoveredDiagnostics(&ed, &out).len);
 }
 
-test "diagnostics: by default no message after the line (it pops up), in both front ends" {
+test "diagnostics: by default only the cursor's line shows its message, under it from a pointer (like helix)" {
     var ed = try testEditor("    const a = 1;\nnext\n");
     defer ed.deinit();
     ed.setViewSize(10, 40);
@@ -1028,8 +1018,21 @@ test "diagnostics: by default no message after the line (it pops up), in both fr
     diags[0] = .{ .line = 0, .col = 10, .end_line = 0, .end_col = 11, .severity = .err, .message = try ed.gpa.dupe(u8, "expected type 'u8', found 'comptime_int' because of reasons") };
     try ed.check_results.append(ed.gpa, .{ .buffer = ed.buffer, .diags = diags, .libc = false });
     var buf: [max_segments]Seg = undefined;
+    // Anywhere on the line (here its start): rows under it, from the `a`.
+    const d = row_model.diagText(&ed, 0, row_model.segments(&ed, 0, &buf)).?;
+    try testing.expect(d.pointer);
+    try testing.expectEqual(10, d.col);
+    try testing.expectEqualStrings("", d.pieces[0]);
+    try testing.expectEqualStrings("expected type 'u8', found", d.pieces[1]);
+    try testing.expectEqual(4, row_model.subRows(&ed, 0)); // the line, 3 of message
+    // j skips them; on the next line they're gone.
+    try ed.feed("j");
+    try testing.expectEqual(1, ed.cursorLine());
     try testing.expectEqual(1, row_model.subRows(&ed, 0));
     try testing.expectEqual(null, row_model.diagText(&ed, 0, row_model.segments(&ed, 0, &buf)));
-    ed.options.diagnostic_text = true;
-    try testing.expectEqual(3, row_model.subRows(&ed, 0));
+    // Not while typing on it.
+    try ed.feed("ki");
+    try testing.expectEqual(1, row_model.subRows(&ed, 0));
+    try ed.feed("<Esc>");
+    try testing.expectEqual(4, row_model.subRows(&ed, 0));
 }

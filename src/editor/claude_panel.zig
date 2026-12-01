@@ -34,6 +34,7 @@ pub fn tickClaude(ed: *Editor) void {
     if (ed.last_disk_check.durationTo(now).nanoseconds > std.time.ns_per_s) {
         ed.last_disk_check = now;
         checkDiskChanges(ed);
+        git_ops.checkHeads(ed);
     }
     const c = ed.claude orelse return;
     c.tick(ed);

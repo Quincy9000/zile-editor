@@ -15,6 +15,8 @@ const Project = @This();
 root: []u8,
 /// It is a git repository (the git menu and ghost lines work here).
 git: bool,
+/// Where HEAD was when last looked (git_ops.headStamp; 0: not yet).
+head_stamp: i128 = 0,
 /// Its `.zilehistory` (bookmarks, jumps) was read already.
 places_loaded: bool = false,
 

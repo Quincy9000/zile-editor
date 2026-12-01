@@ -1,6 +1,7 @@
 //! Git: the diff against HEAD, ghost lines, and the simple actions (`SPC g`).
 
 const std = @import("std");
+const Io = std.Io;
 const Buffer = @import("../core/Buffer.zig");
 const Text = @import("../core/Text.zig");
 const motions = @import("../core/motions.zig");
@@ -206,6 +207,53 @@ pub fn takePromptText(ed: *Editor) !?[]u8 {
     ed.mode = sp.return_mode;
     ed.view.cursor = sp.origin;
     return try ed.gpa.dupe(u8, sp.input.items());
+}
+
+/// A stamp of where `root`'s HEAD is: it changes with a commit, reset,
+/// checkout or pull made anywhere (a terminal, an AI). 0: not a repository.
+pub fn headStamp(ed: *Editor, root: []const u8) i128 {
+    const cwd = Io.Dir.cwd();
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var git_dir: []const u8 = std.fmt.bufPrint(&dir_buf, "{s}/.git", .{root}) catch return 0;
+    // A worktree or submodule: `.git` is a file naming the real one.
+    var link_buf: [std.fs.max_path_bytes]u8 = undefined;
+    if (cwd.readFile(ed.io, git_dir, &link_buf)) |link| {
+        const to = std.mem.trim(u8, link, " \t\r\n");
+        if (!std.mem.startsWith(u8, to, "gitdir:")) return 0;
+        const at = std.mem.trim(u8, to["gitdir:".len..], " ");
+        git_dir = if (std.fs.path.isAbsolute(at)) at else std.fmt.bufPrint(&dir_buf, "{s}/{s}", .{ root, at }) catch return 0;
+    } else |_| {}
+    var head_buf: [256]u8 = undefined;
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const head = blk: {
+        const p = std.fmt.bufPrint(&path_buf, "{s}/HEAD", .{git_dir}) catch return 0;
+        break :blk cwd.readFile(ed.io, p, &head_buf) catch return 0;
+    };
+    var stamp: i128 = 1;
+    for (head) |c| stamp = stamp *% 31 +% c; // the branch it's on
+    const ref = if (std.mem.startsWith(u8, head, "ref: ")) std.mem.trim(u8, head[5..], " \r\n") else "";
+    // What moves when HEAD does: the branch's ref (packed, or in a file),
+    // and HEAD's log (in a worktree too).
+    for ([_][]const u8{ "HEAD", "logs/HEAD", "packed-refs", ref }) |rel| {
+        if (rel.len == 0) continue;
+        const p = std.fmt.bufPrint(&path_buf, "{s}/{s}", .{ git_dir, rel }) catch continue;
+        const st = cwd.statFile(ed.io, p, .{}) catch continue;
+        stamp = stamp *% 31 +% st.mtime.nanoseconds;
+    }
+    return stamp;
+}
+
+/// Re-reads HEAD for every buffer when a project's HEAD moved (a commit
+/// made outside the editor), so the changes it took stop showing.
+pub fn checkHeads(ed: *Editor) void {
+    var moved = false;
+    for (ed.projects.items) |p| {
+        if (!p.git) continue;
+        const now = headStamp(ed, p.root);
+        if (p.head_stamp != 0 and now != p.head_stamp) moved = true;
+        p.head_stamp = now;
+    }
+    if (moved) reloadGit(ed);
 }
 
 /// Re-reads HEAD for every buffer (after committing outside the editor).

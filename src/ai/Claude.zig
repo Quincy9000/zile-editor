@@ -402,7 +402,7 @@ fn callTool(c: *Claude, ed: *Editor, conn: u32, id_json: []const u8, name: []con
     } else if (std.mem.eql(u8, name, "saveDocument")) {
         const path = str(field(args, "filePath")) orelse return c.replyError(conn, id_json, -32602, "missing filePath");
         const b = claude_panel.bufferForPath(ed, path) orelse return c.replyJson(conn, id_json, .{ .success = false, .message = "not open" });
-        file_ops.saveBufferNow(ed, b);
+        _ = file_ops.writeBuffer(ed, b);
         c.replyJson(conn, id_json, .{ .success = true, .filePath = path, .saved = true });
     } else {
         var buf: [128]u8 = undefined;

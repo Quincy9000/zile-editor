@@ -19,6 +19,64 @@ const waitForRun = support.waitForRun;
 const settlePicker = support.settlePicker;
 const io_sleep = support.io_sleep;
 
+test "run on save: c in SPC r asks for it, a save runs it, empty turns it off" {
+    const gpa = testing.allocator;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [Io.Dir.max_path_bytes]u8 = undefined;
+    const dir = dir_buf[0..try tmp.dir.realPath(testing.io, &dir_buf)];
+    const file = try std.fs.path.join(gpa, &.{ dir, "a.txt" });
+    defer gpa.free(file);
+
+    var ed = try testEditor("");
+    defer ed.deinit();
+    ed.run_memory_path = try std.fs.path.join(gpa, &.{ dir, "run-commands" });
+    try ed.openFile(file);
+
+    try ed.feed("<cmd:run_runner>");
+    settlePicker(&ed);
+    try ed.feed("<C-w>"); // (typing: no commands yet; c in the list)
+    try testing.expectEqual(null, ed.picker);
+    try testing.expectEqual(.run_on_save, support.promptKind(&ed).?);
+    try support.answerPrompt(&ed, "echo saved-it");
+    try testing.expectEqual(null, ed.popup); // set, not run
+    try testing.expectEqualStrings("on save: echo saved-it", ed.message.text());
+
+    try ed.feed("ix<Esc><cmd:save_file>");
+    try testing.expectEqual(.run, ed.popup.?);
+    waitForRun(&ed);
+    const out = try ed.run.?.screenText(gpa);
+    defer gpa.free(out);
+    try testing.expect(std.mem.startsWith(u8, out, "saved-it\n"));
+    try ed.feed("q");
+
+    // With a command run here the list opens (not typing): c asks again,
+    // the box has it; emptied, nothing runs on save.
+    try ed.feed("<cmd:run_runner>");
+    settlePicker(&ed);
+    try ed.feed("echo ran<CR>");
+    waitForRun(&ed);
+    try ed.feed("q<cmd:run_runner>");
+    settlePicker(&ed);
+    try ed.feed("c");
+    try testing.expectEqualStrings("echo saved-it", support.promptText(&ed));
+    try support.answerPrompt(&ed, "");
+    try testing.expectEqualStrings("nothing runs on save now", ed.message.text());
+    // C clears it at once.
+    try ed.feed("<cmd:run_runner>");
+    settlePicker(&ed);
+    try ed.feed("c");
+    try support.answerPrompt(&ed, "echo again");
+    try ed.feed("<cmd:run_runner>");
+    settlePicker(&ed);
+    try ed.feed("C");
+    try testing.expectEqual(null, ed.picker);
+    try testing.expectEqualStrings("nothing runs on save now", ed.message.text());
+    try testing.expectEqualStrings("nothing runs on save now", ed.message.text());
+    try ed.feed("iy<Esc><cmd:save_file>");
+    try testing.expectEqual(null, ed.popup);
+}
+
 test "run: SPC r c shows output and how it ended; SPC r remembers its command" {
     const gpa = testing.allocator;
     var tmp = testing.tmpDir(.{});

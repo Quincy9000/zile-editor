@@ -511,6 +511,8 @@ pub const PromptKind = enum {
     /// `n` in the scratch pads: a new pad's name.
     new_pad,
     rename_pad,
+    /// `c` in `SPC r`: the command that runs after each save in this project.
+    run_on_save,
     /// `SPC c`, `<C-r>` in the grep picker: the replacement for every match
     /// (what to find is the form's other field, `Replace.find`).
     replace,
@@ -532,6 +534,7 @@ pub const PromptKind = enum {
             .replace => "Replace",
             .new_pad => "New scratch pad (its name; name.sql makes a SQL one)",
             .rename_pad => "Rename the scratch pad",
+            .run_on_save => "Run after each save (this project; empty: nothing)",
             .git_commit => "Commit message (commits all changes)",
             .git_remote => "Remote URL (origin)",
             .new_file => "New file (path)",
@@ -1131,6 +1134,8 @@ pub fn deinit(ed: *Editor) void {
     ed.quickfix.deinit(ed.gpa);
     ed.quickfix_title.deinit(ed.gpa);
     if (ed.run_memory_path) |path| ed.gpa.free(path);
+    // First: it lays out the window it goes back to (diagnostics and all).
+    side_float.close(ed);
     for (ed.lsps.items) |l| l.deinit();
     ed.lsps.deinit(ed.gpa);
     ed.merged_diagnostics.deinit(ed.gpa);
@@ -1159,7 +1164,6 @@ pub fn deinit(ed: *Editor) void {
     for (ed.shells.items) |t| t.destroy();
     ed.shells.deinit(ed.gpa);
     if (ed.claude_ask) |a| ed.gpa.free(a.path);
-    side_float.close(ed);
     ed.inline_edit.deinit(ed.gpa);
     if (ed.chat_proposal) |p| {
         ed.gpa.free(p.ask);
@@ -1706,8 +1710,6 @@ pub fn handleKeyInner(ed: *Editor, ev: KeyEvent) !void {
                 .normal, .visual => ed.register = null,
                 .operator => ed.resetCommand(),
                 .insert => for (seq) |k| if (k.text()) |cp| {
-                    // `(` with the suggestions open takes the selected one first.
-                    if (cp == '(') try completion_ops.commitCompletionName(ed);
                     try snippet_ops.snippetTypeOver(ed);
                     if (!try tags.typed(ed, cp) and !try pairs.typed(ed, cp)) try ed.insertCodepoint(cp);
                     ed.insert_zero = if (cp == '0') ed.view.cursor else null;

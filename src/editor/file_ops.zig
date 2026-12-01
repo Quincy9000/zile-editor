@@ -10,6 +10,7 @@ const Editor = @import("../Editor.zig");
 const project_ops = @import("project_ops.zig");
 const prompts = @import("prompts.zig");
 const git_ops = @import("git_ops.zig");
+const run_popup = @import("run_popup.zig");
 const lsp_ops = @import("lsp_ops.zig");
 const PromptKind = Editor.PromptKind;
 
@@ -203,12 +204,23 @@ pub fn tickSaveChain(ed: *Editor) void {
 
 /// Writes `b` as it is.
 pub fn saveBufferNow(ed: *Editor, b: *Buffer) void {
+    if (writeBuffer(ed, b)) run_popup.runOnSave(ed, b);
+}
+
+/// Writes `b` (the last of a save), without the project's run on save:
+/// Claude saving a file isn't you saving it. False: it wasn't written.
+pub fn writeBuffer(ed: *Editor, b: *Buffer) bool {
     const n = b.save(ed.gpa, ed.io) catch |err| {
-        if (err == error.InvalidHex) return ed.setMessage(.err, "not saved: a line of the hex view isn't hex (an odd digit, or a letter past f)", .{});
-        return ed.setMessage(.err, "could not save \"{s}\": {s}", .{ b.displayName(), @errorName(err) });
+        if (err == error.InvalidHex) {
+            ed.setMessage(.err, "not saved: a line of the hex view isn't hex (an odd digit, or a letter past f)", .{});
+            return false;
+        }
+        ed.setMessage(.err, "could not save \"{s}\": {s}", .{ b.displayName(), @errorName(err) });
+        return false;
     };
     ed.setMessage(.info, "\"{s}\" {d}L, {d}B written", .{ b.displayName(), b.text.lineCount(), n });
     if (lsp_ops.lspFor(ed, b)) |l| l.didSave(b);
     // The settings file: saved is applied.
     if (b.path) |p| @import("../config/settings.zig").saved(ed, p);
+    return true;
 }

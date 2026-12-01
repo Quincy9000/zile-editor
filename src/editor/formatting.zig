@@ -205,6 +205,7 @@ pub fn killOtherBuffers(ed: *Editor) !void {
 /// `SPC b a`: saves every modified buffer that has a file.
 pub fn saveAll(ed: *Editor) void {
     var n: usize = 0;
+    var last: ?*Buffer = null;
     for (ed.buffers.items) |b| if (b.modified and b.path != null) {
         _ = b.save(ed.gpa, ed.io) catch |err| {
             ed.setMessage(.err, "could not save \"{s}\": {s}", .{ b.displayName(), @errorName(err) });
@@ -212,8 +213,11 @@ pub fn saveAll(ed: *Editor) void {
         };
         if (lsp_ops.lspFor(ed, b)) |l| l.didSave(b);
         n += 1;
+        last = b;
     };
     ed.setMessage(.info, "saved {d} buffer(s)", .{n});
+    // The run on save, once (the current file's project, if it was saved).
+    if (last) |b| @import("run_popup.zig").runOnSave(ed, if (ed.buffer.path != null and !ed.buffer.modified) ed.buffer else b);
 }
 
 /// `b`'s place in the buffer list, which it must be in.

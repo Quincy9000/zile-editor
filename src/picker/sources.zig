@@ -3121,7 +3121,13 @@ const Runner = struct {
             for (history) |c| ed.gpa.free(c);
             ed.gpa.free(history);
         }
-        for (history, 0..) |c, i| try items.append(.{ .text = c, .detail = if (i == 0) "last" else "", .id = @intCast(i) });
+        const on_save = run_popup.onSaveCommand(ed, ed.buffer);
+        defer if (on_save) |c| ed.gpa.free(c);
+        for (history, 0..) |c, i| {
+            const saves = if (on_save) |o| std.mem.eql(u8, o, c) else false;
+            const detail = if (saves) (if (i == 0) "last · on save" else "on save") else if (i == 0) "last" else "";
+            try items.append(.{ .text = c, .detail = detail, .id = @intCast(i) });
+        }
     }
 
     pub fn accept(ed: *Editor, item: Item) !void {
@@ -3174,12 +3180,27 @@ const Runner = struct {
         try run_popup.editCommand(ed, cmd orelse "", .runner, null);
     }
 
+    /// `c` / Ctrl-w: asks for the command that runs after each save in this
+    /// project (the picker closes first).
+    fn onSave(ed: *Editor, _: ?Item) anyerror!void {
+        picker_query.closePicker(ed);
+        run_popup.askOnSave(ed);
+    }
+
+    /// `C`: nothing runs after a save any more.
+    fn clearOnSave(ed: *Editor, _: ?Item) anyerror!void {
+        picker_query.closePicker(ed);
+        try run_popup.clearOnSave(ed);
+    }
+
     pub const item_actions = [_]Action{
         // (These stay: they read the typed command, then close the picker.)
         // `r`: as Enter, so `SPC r r` runs the last command again.
         .{ .label = "run", .key = 'r', .stay = true, .any = true, .run = command("picker_accept") },
         .{ .label = "run with a terminal", .key = 's', .ctrl = 's', .stay = true, .any = true, .run = withShell },
         .{ .label = "edit it (vim)", .key = 'e', .ctrl = 'e', .stay = true, .any = true, .run = edit },
+        .{ .label = "run after save...", .key = 'c', .ctrl = 'w', .stay = true, .any = true, .run = onSave },
+        .{ .label = "stop running after save", .key = 'C', .stay = true, .any = true, .run = clearOnSave },
         .{ .label = "forget it", .key = 'x', .ctrl = 'x', .stay = true, .run = command("picker_delete") },
         .{ .label = "debugger", .key = 'd', .any = true, .run = openDebug },
         .{ .label = "again", .key = '.', .any = true, .run = command("run_again") },

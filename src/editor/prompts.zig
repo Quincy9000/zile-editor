@@ -382,6 +382,7 @@ pub fn acceptSearch(ed: *Editor) !void {
         .replace => return replacing.finishReplace(ed),
         .new_pad => return @import("pads.zig").finishNew(ed),
         .rename_pad => return @import("pads.zig").finishRename(ed),
+        .run_on_save => return @import("run_popup.zig").finishOnSave(ed),
         .search, .snipe => {},
     }
     if (sp.input.items().len > 0) {

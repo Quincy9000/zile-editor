@@ -205,37 +205,6 @@ pub fn docsArrived(ed: *Editor, serial: u64, index: u32, detail: []const u8, doc
     try c.takeDocs(index, detail, doc);
 }
 
-/// Replaces the typed word with the selected item.
-/// Typing `(` while the suggestions are open takes the selected one, as
-/// Enter would, but only its name: the `(` that follows is the call's own
-/// (with its closing pair), so `drawtex(` becomes `drawText(|)`, not
-/// `drawText(args)(`.
-///
-/// Only when some of the name is typed. A list that opened by itself
-/// (after a `.`, or a quote where a string is expected) has its first item
-/// selected without your having asked for anything: there the `(` is a
-/// bracket and nothing else.
-pub fn commitCompletionName(ed: *Editor) !void {
-    const c = completionShown(ed) orelse return;
-    const item = c.current() orelse return;
-    const start = c.word_start;
-    if (ed.view.cursor <= start + c.lead) return after_typing.closeCompletion(ed);
-    var snip: ?Snippet = null;
-    defer if (snip) |s| s.deinit(ed.gpa);
-    // What the suggestion inserts, up to where its arguments begin.
-    var full: []const u8 = item.insert;
-    if (item.snippet) {
-        snip = try Snippet.parse(ed.gpa, item.insert);
-        full = snip.?.text;
-    }
-    const name_end = std.mem.indexOfScalar(u8, full, '(') orelse full.len;
-    const name = try ed.gpa.dupe(u8, if (name_end > 0) full[0..name_end] else item.label);
-    defer ed.gpa.free(name);
-    after_typing.closeCompletion(ed);
-    try ed.deleteRange(start, ed.view.cursor);
-    try ed.insertText(name);
-}
-
 pub fn acceptCompletion(ed: *Editor) !void {
     const c = &(ed.completion orelse return);
     const item = c.current() orelse return after_typing.closeCompletion(ed);

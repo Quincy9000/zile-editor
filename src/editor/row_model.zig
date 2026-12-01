@@ -69,7 +69,7 @@ pub fn ghostText(ed: *const Editor, line: usize, k: u32) []const u8 {
 /// Whether some line can take more than one row (then rows can't be
 /// counted as lines).
 pub fn layered(ed: *const Editor) bool {
-    return inlay.wraps(ed) or hasLenses(ed) or (ed.options.diagnostic_text and hasDiagnostics(ed, ed.buffer));
+    return inlay.wraps(ed) or hasLenses(ed) or hasDiagnostics(ed, ed.buffer);
 }
 
 
@@ -243,7 +243,8 @@ pub fn diagnosticsOn(ed: *const Editor, line: usize, col: ?usize, out: []*const 
 /// much as fits after the text, the rest word-wrapped on rows of its own
 /// under the line, at its indent.
 pub const DiagText = struct {
-    pub const max_rows = 6;
+    pub const max_rows = 16;
+    pub const max_diags = 6;
     severity: Lsp.Severity,
     /// What goes after the text (may be empty), then a piece per row below.
     pieces: [max_rows + 1][]const u8 = undefined,
@@ -251,6 +252,15 @@ pub const DiagText = struct {
     /// Screen column of the first piece, and of the rows below.
     first_col: usize = 0,
     col: usize = 0,
+    /// Under the cursor's line: every diagnostic on it, rightmost first,
+    /// each from a `└─` at its column (the ones left of it run down as `│`).
+    pointer: bool = false,
+    ndiags: usize = 0,
+    cols: [max_diags]usize = undefined,
+    sevs: [max_diags]Lsp.Severity = undefined,
+    /// Per row: which of them it belongs to, and whether it's its first.
+    row_of: [max_rows + 1]u8 = undefined,
+    first_of: [max_rows + 1]bool = undefined,
 
     pub fn rows(d: DiagText) usize {
         return d.n - 1;
@@ -259,10 +269,11 @@ pub const DiagText = struct {
 
 /// `line`'s diagnostic message laid out for the window (`segs`: its rows).
 pub fn diagText(ed: *const Editor, line: usize, segs: []const Seg) ?DiagText {
-    if (!ed.options.diagnostic_text or folding.foldAt(ed, line) != null) return null;
-    const diag = lineDiagnostic(ed, line) orelse return null;
+    if (folding.foldAt(ed, line) != null) return null;
     const t = &ed.buffer.text;
     if (line >= t.lineCount()) return null;
+    if (!ed.options.diagnostic_text) return cursorDiagText(ed, line, segs);
+    const diag = lineDiagnostic(ed, line) orelse return null;
     const msg = std.mem.trim(u8, diag.message, " \t\r\n");
     if (msg.len == 0) return null;
     const cols = @max(ed.view.cols, 8);
@@ -303,6 +314,66 @@ pub fn diagText(ed: *const Editor, line: usize, segs: []const Seg) ?DiagText {
         rest = p[1];
         d.n += 1;
     }
+    return d;
+}
+
+/// The cursor line's message, like helix: on rows under the line (wherever
+/// on it the cursor is), from a `└─` under the error's start. Not while
+/// typing (the text below would jump about).
+fn cursorDiagText(ed: *const Editor, line: usize, segs: []const Seg) ?DiagText {
+    if (ed.mode == .insert) return null;
+    const t = &ed.buffer.text;
+    if (line != t.lineOf(@min(ed.view.cursor, t.len()))) return null;
+    var found: [DiagText.max_diags]*const Lsp.Diagnostic = undefined;
+    const diags = diagnosticsOn(ed, line, null, &found);
+    if (diags.len == 0) return null;
+    const cols = @max(ed.view.cols, 8);
+    const bytes = t.lineSlice(line);
+    // Each one's column on screen (in the row of the line it's on).
+    var at: [DiagText.max_diags]usize = undefined;
+    for (diags, 0..) |diag, i| {
+        const vc = visualCol(ed, line, @min(if (diag.line == line) diag.col else 0, bytes.len));
+        const seg = segs[segmentIndex(segs, vc)];
+        const left = if (inlay.wraps(ed)) seg.start else ed.view.left;
+        at[i] = @min((vc -| left) + seg.indent, cols / 2);
+    }
+    // Rightmost first (the most severe first at one column).
+    var order: [DiagText.max_diags]usize = undefined;
+    for (0..diags.len) |i| order[i] = i;
+    const Ctx = struct {
+        at: []const usize,
+        diags: []const *const Lsp.Diagnostic,
+        fn lt(c: @This(), x: usize, y: usize) bool {
+            if (c.at[x] != c.at[y]) return c.at[x] > c.at[y];
+            return @intFromEnum(c.diags[x].severity) < @intFromEnum(c.diags[y].severity);
+        }
+    };
+    std.mem.sort(usize, order[0..diags.len], Ctx{ .at = at[0..diags.len], .diags = diags }, Ctx.lt);
+    var d: DiagText = .{ .severity = diags[order[0]].severity, .pointer = true };
+    d.pieces[0] = "";
+    d.n = 1;
+    for (order[0..diags.len]) |i| {
+        const msg = std.mem.trim(u8, diags[i].message, " \t\r\n");
+        if (msg.len == 0) continue;
+        const k = d.ndiags;
+        d.cols[k] = at[i];
+        d.sevs[k] = diags[i].severity;
+        d.ndiags += 1;
+        const width = @max(cols -| (at[i] + 3), 8);
+        var rest = msg;
+        var first = true;
+        while (rest.len > 0 and d.n < d.pieces.len) {
+            const p = wrapPiece(rest, width);
+            d.pieces[d.n] = p[0];
+            d.row_of[d.n] = @intCast(k);
+            d.first_of[d.n] = first;
+            first = false;
+            rest = p[1];
+            d.n += 1;
+        }
+    }
+    if (d.ndiags == 0) return null;
+    d.col = d.cols[0];
     return d;
 }
 
