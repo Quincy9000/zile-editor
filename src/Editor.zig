@@ -520,6 +520,11 @@ pub const PromptKind = enum {
         return k != .search and k != .snipe and k != .select_in;
     }
 
+    /// A name, a path, a URL: one line (a commit message can be more).
+    pub fn oneLine(k: PromptKind) bool {
+        return k != .git_commit;
+    }
+
     pub fn title(k: PromptKind) []const u8 {
         return switch (k) {
             .search, .snipe, .select_in => "",
@@ -1280,6 +1285,8 @@ pub fn tick(ed: *Editor) void {
     ed.now = Io.Timestamp.now(ed.io, .awake);
     // A boxed prompt opened other than by a key (the mouse): a vim window.
     prompts.promptToEditor(ed) catch {};
+    // (A terminal's paste comes other than by a key.)
+    run_popup.keepPromptOneLine(ed);
     state_files.keepUndoHistories(ed);
     state_files.tickZigChecks(ed);
     file_ops.tickSaveChain(ed);
@@ -1342,6 +1349,7 @@ pub fn text(ed: *Editor) *Text {
 pub fn handleKey(ed: *Editor, ev: KeyEvent) void {
     ed.rememberKey(ev);
     ed.routeKey(ev);
+    run_popup.keepPromptOneLine(ed);
     // A boxed prompt the key opened (wherever it went: the scratch pads,
     // a picker) is answered in a vim window, before the next key.
     prompts.promptToEditor(ed) catch {};

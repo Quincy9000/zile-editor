@@ -244,3 +244,27 @@ test "git init: SPC g i makes the project a repository, and the open file become
     try testing.expectEqual(null, ed.git_job);
     try testing.expect(std.mem.startsWith(u8, ed.message.text(), "already in a git repository"));
 }
+
+test "a file changed on disk reloads into its buffer, which keeps its project" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    const dir = try std.fmt.allocPrint(gpa, "/tmp/zile-test-reload-{d}", .{Io.Timestamp.now(io, .real).nanoseconds});
+    defer gpa.free(dir);
+    try Io.Dir.cwd().createDirPath(io, dir);
+    defer Io.Dir.cwd().deleteTree(io, dir) catch {};
+    const file = try std.fmt.allocPrint(gpa, "{s}/a.txt", .{dir});
+    defer gpa.free(file);
+    const build = try std.fmt.allocPrint(gpa, "{s}/build.zig", .{dir});
+    defer gpa.free(build);
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = file, .data = "one\n" });
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = build, .data = "" });
+
+    var ed = try testEditor("");
+    defer ed.deinit();
+    try ed.openFile(file);
+    const project = ed.buffer.project.?;
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = file, .data = "two\n" });
+    try Editor.git_ops.reloadBuffer(&ed, ed.buffer);
+    try testing.expectEqual(project, ed.buffer.project.?);
+    try expectText(&ed, "two");
+}

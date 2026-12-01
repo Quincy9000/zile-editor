@@ -95,10 +95,11 @@ pub fn reloadBuffer(ed: *Editor, b: *Buffer) !void {
     lsp_ops.lspCloseBuffer(ed, b);
     const saved = b.saved;
     const last_used = b.last_used;
+    const project = b.project; // (`b` is gone after deinit)
     b.deinit(ed.gpa);
     fresh.saved = saved;
     fresh.last_used = last_used;
-    fresh.project = b.project;
+    fresh.project = project;
     b.* = fresh;
     loadGitBase(ed, b);
     for (ed.window_list.items) |w| if (w != ed.window and w.buffer == b) {

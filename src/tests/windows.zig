@@ -87,6 +87,42 @@ test "scratch pads: SPC t s lists them; Tab writes in one (saved), n makes anoth
     try expectText(&ed, "code");
 }
 
+test "a scratch pad name too long for a file (pasted text) is refused, not a crash" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [Io.Dir.max_path_bytes]u8 = undefined;
+    const dir = dir_buf[0..try tmp.dir.realPath(testing.io, &dir_buf)];
+    var ed = try testEditor("code");
+    defer ed.deinit();
+    ed.windows.layout(.{ .w = 100, .h = 50 }, 1, 1);
+    ed.state_dir = dir;
+    try ed.feed("<cmd:toggle_scratch>");
+    const before = ed.pad_list.pads.items.len;
+    const long: [300]u8 = @splat('x');
+    try ed.feed("n" ++ long ++ "<Esc><CR>");
+    try testing.expectEqual(before, ed.pad_list.pads.items.len);
+    try testing.expectEqual(.err, ed.message.kind);
+}
+
+test "a one-line prompt stays one line: lines pasted into a pad's name are joined; Enter answers while typing" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [Io.Dir.max_path_bytes]u8 = undefined;
+    const dir = dir_buf[0..try tmp.dir.realPath(testing.io, &dir_buf)];
+    var ed = try testEditor("code");
+    defer ed.deinit();
+    ed.windows.layout(.{ .w = 100, .h = 50 }, 1, 1);
+    ed.state_dir = dir;
+    const p = &ed.pad_panel;
+    try ed.feed("<cmd:toggle_scratch>n");
+    ed.paste_text = "big\nidea";
+    try ed.feed("<C-S-v>");
+    ed.paste_text = null;
+    try testing.expectEqual(1, ed.text().lineCount());
+    try ed.feed("<CR>");
+    try testing.expectEqualStrings("big idea", ed.pad_list.pads.items[p.sel].name);
+}
+
 test "a scratch pad named for what it is (q.sql) is a file of that kind; r renames one, and it becomes what its new name says" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();

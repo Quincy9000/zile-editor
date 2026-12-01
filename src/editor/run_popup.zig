@@ -371,6 +371,25 @@ pub fn closeCommandEditor(ed: *Editor) void {
     prompts.cancelParked(ed);
 }
 
+/// A one-line prompt's window stays one line: lines pasted or put into it
+/// are joined with spaces.
+pub fn keepPromptOneLine(ed: *Editor) void {
+    const w = ed.cmd_float orelse return;
+    if (ed.window != w) return;
+    const sp = ed.cmd_prompt orelse return;
+    if (!sp.kind.oneLine()) return;
+    const t = ed.text();
+    const all = t.slice(0, t.len());
+    if (std.mem.indexOfScalar(u8, all, '\n') == null) return;
+    const cursor = ed.view.cursor;
+    var pos: usize = 0;
+    while (std.mem.indexOfScalarPos(u8, ed.text().slice(0, ed.text().len()), pos, '\n')) |nl| : (pos = nl + 1) {
+        ed.deleteRangeKeepCursor(nl, nl + 1) catch return;
+        ed.insertAt(nl, " ") catch return;
+    }
+    ed.view.cursor = @min(cursor, ed.text().len());
+}
+
 /// In the command editor's normal mode: <CR> runs, <Esc> cancels.
 pub fn cmdFloatKey(ed: *Editor, ev: KeyEvent) bool {
     if (ed.cmd_float == null or ed.window != ed.cmd_float.?) return false;
@@ -388,7 +407,14 @@ pub fn cmdFloatKey(ed: *Editor, ev: KeyEvent) bool {
             return true;
         }
     }
-    if ((ed.cmd_purpose == .claude or ed.cmd_purpose == .claude_inline) and ed.mode == .insert and ed.pending_len == 0 and
+    // A one-line prompt (a name, a path): Enter answers while typing too.
+    const one_line_prompt = if (ed.cmd_prompt) |sp| sp.kind.oneLine() else false;
+    if (one_line_prompt and ed.mode == .insert and ed.pending_len == 0 and
+        ev.key == .special and ev.key.special == .enter and !ev.mods.any())
+    {
+        if (completion_ops.completionShown(ed) != null) return false;
+        ed.setMode(.normal);
+    } else if ((ed.cmd_purpose == .claude or ed.cmd_purpose == .claude_inline) and ed.mode == .insert and ed.pending_len == 0 and
         ev.key == .special and ev.key.special == .enter and !ev.mods.ctrl)
     {
         if (ev.mods.shift or ev.mods.alt) {

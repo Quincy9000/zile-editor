@@ -110,6 +110,11 @@ fn pathFor(ed: *Editor, typed: []const u8) !?[]u8 {
         ed.setMessage(.err, "a pad's name is a file's name: no / in it, no . first", .{});
         return null;
     }
+    // (Pasted text as a name: longer than a file's name may be.)
+    if (name.len + ".md".len > Io.Dir.max_name_bytes) {
+        ed.setMessage(.err, "a pad's name is a file's name: {d} characters at most", .{Io.Dir.max_name_bytes - ".md".len});
+        return null;
+    }
     const dir_path = dataFile(ed, "scratch") orelse return null;
     defer ed.gpa.free(dir_path);
     try Io.Dir.cwd().createDirPath(ed.io, dir_path);
