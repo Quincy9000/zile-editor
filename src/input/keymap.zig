@@ -445,7 +445,9 @@ const binding_table = [_]struct { []const Mode, []const u8, []const u8 }{
     .{ &[_]Mode{ .normal, .visual, .insert }, "<C-_>", "toggle_comment" },
     .{ NV, "gr", "replace_with_register" },
     .{ NV, "gx", "exchange" },
-    .{ NV, "gs", "sort" },
+    .{ N, "gs", "sort" },
+    // In visual mode gs wraps the selection (gs( ); sorting it is gs + a motion in normal mode.
+    .{ V, "gs", "surround_visual" },
     .{ NV, "gm", "multiply" },
     .{ NV, "ga", "align" },
     .{ O, "r", "replace_line" },

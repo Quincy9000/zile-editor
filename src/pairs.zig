@@ -1,9 +1,9 @@
 //! Brackets and quotes as pairs: autopairs while typing, and surround
 //! (nvim-surround's `ys{motion}{char}`, `ds{char}`, `cs{old}{new}`, visual `S`).
 //!
-//! Characters name pairs the way nvim-surround does: `)` `]` `}` `>` are the
-//! plain pair, `(` `[` `{` `<` the pair with inner spaces (added, or trimmed
-//! when deleting), quotes are themselves, and `b` `B` `r` `a` `q` `t` are
+//! Characters name pairs the other way round from nvim-surround: `(` `[` `{`
+//! `<` are the plain pair (the key reached for), `)` `]` `}` `>` the pair
+//! with inner spaces (added, or trimmed when deleting), quotes are themselves, and `b` `B` `r` `a` `q` `t` are
 //! aliases: nearest bracket, braces, brackets, angles, nearest quote, tag.
 
 const std = @import("std");
@@ -134,14 +134,14 @@ pub fn splitPair(ed: *Editor) !bool {
 /// The text added around a range for `char`, or null if it names no pair.
 pub fn pairFor(char: u21) ?struct { []const u8, []const u8 } {
     return switch (char) {
-        '(' => .{ "( ", " )" },
-        ')', 'b' => .{ "(", ")" },
-        '[' => .{ "[ ", " ]" },
-        ']', 'r' => .{ "[", "]" },
-        '{' => .{ "{ ", " }" },
-        '}', 'B' => .{ "{", "}" },
-        '<' => .{ "< ", " >" },
-        '>', 'a' => .{ "<", ">" },
+        '(', 'b' => .{ "(", ")" },
+        ')' => .{ "( ", " )" },
+        '[', 'r' => .{ "[", "]" },
+        ']' => .{ "[ ", " ]" },
+        '{', 'B' => .{ "{", "}" },
+        '}' => .{ "{ ", " }" },
+        '<', 'a' => .{ "<", ">" },
+        '>' => .{ "< ", " >" },
         // Any other punctuation surrounds with itself: "x", *x*, |x|, $x$.
         '!'...'\'', '*'...'/', ':', ';', '=', '?', '@', '\\', '^', '_', '`', '|', '~' => .{ &same[char - '!'], &same[char - '!'] },
         else => null,
@@ -192,7 +192,7 @@ pub fn find(t: *const Text, pos: usize, char: u21, count: usize) ?Found {
         else => return null,
     }
     // The spaced forms also take the whitespace just inside the pair.
-    if (char == '(' or char == '[' or char == '{' or char == '<') {
+    if (char == ')' or char == ']' or char == '}' or char == '>') {
         while (found.open.end < found.close.start and isSpace(t.byteAt(found.open.end))) found.open.end += 1;
         while (found.close.start > found.open.end and isSpace(t.byteAt(found.close.start - 1))) found.close.start -= 1;
     }

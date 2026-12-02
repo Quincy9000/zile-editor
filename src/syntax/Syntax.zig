@@ -395,3 +395,16 @@ test "markdown: headings, code spans, links, and code fences in their language" 
     try std.testing.expectEqual(.number, s.styleAt(at("1;")));
     try std.testing.expectEqual(.none, s.styleAt(at("Some")));
 }
+
+test "Zig: f80 is a builtin type like f64 (the grammar's list leaves it out)" {
+    const gpa = std.testing.allocator;
+    const text = "const a: f80 = 1; const b: f64 = 2; const f8 = 3;";
+    var s = forPath("a.zig") orelse return error.TestUnexpectedResult;
+    defer s.deinit(gpa);
+    var out: std.ArrayList(Style) = .empty;
+    defer out.deinit(gpa);
+    try highlightText(gpa, s.lang, text, &out);
+    try std.testing.expectEqual(.builtin, out.items[std.mem.indexOf(u8, text, "f80").?]);
+    try std.testing.expectEqual(.builtin, out.items[std.mem.indexOf(u8, text, "f64").?]);
+    try std.testing.expect(out.items[std.mem.indexOf(u8, text, "f8 ").?] != .builtin);
+}

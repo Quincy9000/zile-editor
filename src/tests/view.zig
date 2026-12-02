@@ -343,6 +343,53 @@ test "TUI: the command editor and the terminal popup are framed with box lines o
     };
 }
 
+test "key hints: a surround waiting for its pair lists the pair keys" {
+    const key_hints = Editor.key_hints;
+    var ed = try testEditor("say (hello) world\n");
+    defer ed.deinit();
+    var buf: [128]key_hints.Row = undefined;
+    const Check = struct {
+        fn has(rows: []key_hints.Row, keys_text: []const u8, label: []const u8) bool {
+            for (rows) |*r| if (std.mem.eql(u8, r.keyText(), keys_text) and std.mem.eql(u8, r.label, label)) return true;
+            return false;
+        }
+    };
+
+    // ys: what to wrap, `s` the whole line; not the doubled operators.
+    try ed.feed("ys");
+    try testing.expect(key_hints.shown(&ed));
+    try testing.expect(Check.has(key_hints.rows(&ed, &buf), "s", "Whole line (yss)"));
+    try testing.expect(Check.has(key_hints.rows(&ed, &buf), "w", "Next word"));
+    for (key_hints.rows(&ed, &buf)) |*r| try testing.expect(!std.mem.eql(u8, r.label, "Whole line"));
+    // ys{motion}: the wrapping pairs.
+    try ed.feed("iw");
+    try testing.expect(key_hints.shown(&ed));
+    try testing.expect(Check.has(key_hints.rows(&ed, &buf), "( b", "(x)"));
+    try testing.expect(Check.has(key_hints.rows(&ed, &buf), ")", "( x )"));
+    try ed.feed("<Esc>");
+    try testing.expect(!key_hints.shown(&ed));
+
+    // ds: the pairs it can find.
+    try ed.feed("ds");
+    try testing.expect(Check.has(key_hints.rows(&ed, &buf), "b", "nearest bracket"));
+    try ed.feed("<Esc>");
+
+    // cs: the pair to find, then the one to put in its place.
+    try ed.feed("fhcs");
+    try testing.expect(Check.has(key_hints.rows(&ed, &buf), "t", "tag"));
+    try ed.feed("(");
+    try testing.expect(key_hints.shown(&ed));
+    try testing.expect(Check.has(key_hints.rows(&ed, &buf), "[ r", "[x]"));
+    try ed.feed("[");
+    try testing.expect(!key_hints.shown(&ed));
+    try expectText(&ed, "say [hello] world\n");
+
+    // Visual gs.
+    try ed.feed("viwgs");
+    try testing.expect(Check.has(key_hints.rows(&ed, &buf), "( b", "(x)"));
+    try ed.feed("<Esc>");
+}
+
 test "key hints: a half-typed combo lists what comes next" {
     const key_hints = Editor.key_hints;
     var ed = try testEditor("hello (world)\n");
@@ -388,3 +435,4 @@ test "key hints: a half-typed combo lists what comes next" {
     try ed.feed("3");
     try testing.expect(!key_hints.shown(&ed));
 }
+

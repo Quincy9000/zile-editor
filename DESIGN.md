@@ -102,7 +102,7 @@ The table below is the history of what was built, with its keys in this layout.
 | `SPC b c` | copy file to a new path and open it | done |
 | `SPC b x` | delete file from disk (Yes/No picker), closes its buffer | done |
 | `SPC b y` / `SPC b f` | copy relative / absolute path to the clipboard | done |
-| `ys{motion}{c}`, `yss{c}`, `ds{c}`, `cs{old}{new}`, visual `S{c}` | surround, nvim-surround style. `)` plain pair, `(` with inner spaces; `b` nearest bracket, `q` nearest quote, `t` tag (delete/change); other punctuation wraps with itself. `ds`/`cs` seek the nearest pair like text objects. `s` after other operators is still snipe | done |
+| `ys{motion}{c}`, `yss{c}`, `ds{c}`, `cs{old}{new}`, visual `S{c}` / `gs{c}` | surround, nvim-surround style, except `(` is the plain pair and `)` the one with inner spaces (the same for `[` `{` `<`); `b` nearest bracket, `q` nearest quote, `t` tag (delete/change); other punctuation wraps with itself. `ds`/`cs` seek the nearest pair like text objects. `s` after other operators is still snipe | done |
 | `s…<Tab>` / `/…<Tab>` | cursors on every match (on screen / in the file), each selected: `c` changes all, `<Esc>` leaves plain cursors | done |
 | `<C-v>` | block visual mode (`editor/block_visual.zig`): a rectangle of screen columns between the anchor and the cursor, " V-BLOCK " in the status line. `d` `x` `y` `c` act on the rectangle (`c` types on every line at once), `I` / `A` insert at its left / right edge on every line (`A` pads short lines), `u` `U` `~` change case, `p` over it replaces it, and `p` / `P` of a block yank (kept as a block, also through the clipboard) pastes the rows at the cursor column, padding lines and adding them at the end. `v` / `V` turn it charwise / linewise, `<C-v>` / `<Esc>` leave. The block keeps its shape on short lines: `j` / `k` keep the column and `l` goes on past a line's end into blank space (the sticky column is the cursor's real column, drawn there; the whole rectangle is highlighted), `$` takes every line to its end, and a yanked block remembers its width for pasting. `o` goes to the opposite corner (blank-space columns travel with it), `O` to the other corner on the same line, and `r{char}` fills the selection (any visual mode) | done |
 | visual `I` / `A` | a cursor on each selected line, typing at its start / end | done |
@@ -359,7 +359,7 @@ have a toggle under `SPC t`.
 | `gc{motion}`, `gcc`, visual `gc`, `dgc`, `Ctrl-/` | comment / uncomment lines with the language's prefix, at the block's smallest indent; `gc` after an operator is the comment block (comment) | `core/comment.zig`, `textops.zig` |
 | `gr{motion}` / `grr` | replace with a register, which is kept (operators). `gr` used to be references: those are `SPC l u` | `textops.zig` |
 | `gx{motion}` twice / `gxx` | exchange two texts; the first is highlighted until the second is picked, `<Esc>` cancels | |
-| `gs{motion}` / `gss` | sort lines, or within a line its `,` (else `;`, else space) separated parts | |
+| `gs{motion}` / `gss` | (normal mode; visual `gs` surrounds) sort lines, or within a line its `,` (else `;`, else space) separated parts | |
 | `gm{motion}` / `gmm` | duplicate (lines below, text right after) | |
 | `ga{motion}{char}` | align lines on the first `char`; for `,` and `:` what follows is lined up; `=` keeps `+=`, `!=` whole (align, not interactive) | |
 | `gS` | split the bracketed list at the cursor one argument per line, or join it back; a trailing comma in zig, rust, python, go (splitjoin) | |

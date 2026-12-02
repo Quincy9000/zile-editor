@@ -29,16 +29,66 @@ fn midCombo(ed: *const Editor) bool {
     return ed.pending_len > 0 or ed.mode == .operator;
 }
 
-/// The hints are up: a combo is half typed.
+/// The hints are up: a combo is half typed, or a surround (`ys`, `ds`,
+/// `cs`, visual `gs`/`S`) waits for its pair character.
 pub fn shown(ed: *const Editor) bool {
-    return midCombo(ed);
+    return midCombo(ed) or surroundStage(ed) != null;
+}
+
+const SurroundStage = enum { wrap, find };
+
+/// Which character a surround is waiting for: one to wrap with (`ys`, the
+/// new pair of `cs`, visual `gs`/`S`) or the pair to find (`ds`, `cs`).
+fn surroundStage(ed: *const Editor) ?SurroundStage {
+    const a = ed.awaiting_char orelse return null;
+    if (ed.picker != null or ed.popup != null or ed.window.term != null) return null;
+    const name = a.cmd.name;
+    if (std.mem.eql(u8, name, "surround_delete") or std.mem.eql(u8, name, "surround_change_from")) return .find;
+    if (std.mem.eql(u8, name, "surround_add") or std.mem.eql(u8, name, "surround_change_to") or std.mem.eql(u8, name, "surround_visual")) return .wrap;
+    return null;
+}
+
+const Hint = struct { []const u8, []const u8 };
+
+const wrap_hints = [_]Hint{
+    .{ "( b", "(x)" },        .{ ")", "( x )" },
+    .{ "[ r", "[x]" },        .{ "]", "[ x ]" },
+    .{ "{ B", "{x}" },        .{ "}", "{ x }" },
+    .{ "< a", "<x>" },        .{ ">", "< x >" },
+    .{ "\" ' `", "quotes" }, .{ "* _ | $", "any punctuation: itself" },
+};
+
+const find_hints = [_]Hint{
+    .{ "(", "( )" },          .{ ")", "( ) and inner spaces" },
+    .{ "[ r", "[ ]" },        .{ "]", "[ ] and inner spaces" },
+    .{ "{ B", "{ }" },        .{ "}", "{ } and inner spaces" },
+    .{ "< a", "< >" },        .{ ">", "< > and inner spaces" },
+    .{ "b", "nearest bracket" }, .{ "\" ' `", "quotes" },
+    .{ "q", "nearest quote" }, .{ "t", "tag" },
+};
+
+fn hintRows(hints: []const Hint, out: []Row) []Row {
+    const n = @min(hints.len, out.len);
+    for (hints[0..n], out[0..n]) |h, *r| {
+        r.* = .{ .label = h[1], .group = false };
+        @memcpy(r.keys_buf[0..h[0].len], h[0]);
+        r.keys_len = h[0].len;
+    }
+    return out[0..n];
 }
 
 /// The rows for the keys typed so far, sorted, keys with the same meaning
 /// on one row.
 pub fn rows(ed: *const Editor, out: []Row) []Row {
+    if (surroundStage(ed)) |stage| return hintRows(switch (stage) {
+        .wrap => &wrap_hints,
+        .find => &find_hints,
+    }, out);
     var conts: [160]km.Continuation = undefined;
     const next = ed.keymap.continuations(ed.mode, ed.pending[0..ed.pending_len], &conts);
+    // `ys`: a motion or text object to wrap, or `s` for the whole line;
+    // the doubled operators (`yy`, `dd`...) don't apply.
+    const surrounding = ed.mode == .operator and ed.pending_len == 0 and ed.pendingOperator() == .surround;
     var n: usize = 0;
     outer: for (next) |c| {
         var key_buf: [16]u8 = undefined;
@@ -46,7 +96,11 @@ pub fn rows(ed: *const Editor, out: []Row) []Row {
         keys.formatDisplay(c.key, &kw) catch continue;
         const key = kw.buffered();
         const group = c.kind == .group;
-        for (out[0..n]) |*r| if (r.group == group and std.mem.eql(u8, r.label, c.label)) {
+        var label = c.label;
+        if (surrounding) {
+            if (std.mem.eql(u8, key, "s")) label = "Whole line (yss)" else if (std.mem.eql(u8, label, "Whole line")) continue;
+        }
+        for (out[0..n]) |*r| if (r.group == group and std.mem.eql(u8, r.label, label)) {
             if (r.keys_len + 1 + key.len > r.keys_buf.len) continue :outer;
             r.keys_buf[r.keys_len] = ' ';
             @memcpy(r.keys_buf[r.keys_len + 1 ..][0..key.len], key);
@@ -54,7 +108,7 @@ pub fn rows(ed: *const Editor, out: []Row) []Row {
             continue :outer;
         };
         if (n == out.len) break;
-        out[n] = .{ .label = c.label, .group = group };
+        out[n] = .{ .label = label, .group = group };
         @memcpy(out[n].keys_buf[0..key.len], key);
         out[n].keys_len = key.len;
         n += 1;

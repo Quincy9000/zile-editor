@@ -489,13 +489,13 @@ test "autopairs: pair, step over, quotes, split blocks" {
 test "surround: ys, yss, ds, cs, visual S, and dot" {
     var ed = try testEditor("say hello world");
     defer ed.deinit();
-    try ed.feed("wysiw)");
+    try ed.feed("wysiw("); // ( is the plain pair
     try expectText(&ed, "say (hello) world");
-    try ed.feed("cs)]");
+    try ed.feed("cs([");
     try expectText(&ed, "say [hello] world");
-    try ed.feed("cs]{");
+    try ed.feed("cs[}"); // } has the inner spaces
     try expectText(&ed, "say { hello } world");
-    try ed.feed("ds{");
+    try ed.feed("ds}"); // and takes them away
     try expectText(&ed, "say hello world");
     try ed.feed("0ysiw\"3w."); // the cursor lands on the new opening quote
     try expectText(&ed, "\"say\" \"hello\" world");
@@ -511,6 +511,9 @@ test "surround: ys, yss, ds, cs, visual S, and dot" {
     try expectText(&ed, "hello world)");
     try ed.feed("VS{");
     try expectText(&ed, "{\nhello world)\n}");
+    // gs in visual mode wraps too.
+    try ed.feed("ggj0viwgs(");
+    try expectText(&ed, "{\n(hello) world)\n}");
 }
 
 test "Ctrl-/ toggles comments in normal, visual and insert mode, cursor on its text" {

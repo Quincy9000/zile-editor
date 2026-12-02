@@ -17,7 +17,7 @@ const grammars = [_]struct {
     /// and code fences): highlighted by theirs.
     injections: ?Query = null,
 }{
-    .{ .name = "zig", .dep = "ts_zig", .extensions = &.{ "zig", "zon" }, .scanner = false },
+    .{ .name = "zig", .dep = "ts_zig", .extensions = &.{ "zig", "zon" }, .scanner = false, .highlights = &.{ .{}, .{ .path = "queries/zig.scm", .own = true } } },
     .{ .name = "c", .dep = "ts_c", .extensions = &.{ "c", "h" }, .scanner = false },
     .{ .name = "json", .dep = "ts_json", .extensions = &.{ "json", "jsonc", "json5", "webmanifest" }, .scanner = false },
     .{ .name = "python", .dep = "ts_python", .extensions = &.{"py"}, .scanner = true },

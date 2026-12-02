@@ -40,6 +40,34 @@ pub fn cells() Font {
 
 const line_height = 1.3;
 
+/// Coverage to alpha: stb_truetype's raw coverage draws thin, pale strokes
+/// (light text on a dark background loses the most). A gamma and a contrast
+/// boost, as a terminal does it (kitty's `text_composition_strategy 1.3 30`),
+/// so the GUI's text looks as solid as the TUI's.
+const text_gamma = 1.3;
+const text_contrast = 0.3;
+pub const thicken: [256]u8 = blk: {
+    @setEvalBranchQuota(100_000);
+    var t: [256]u8 = undefined;
+    for (&t, 0..) |*o, i| {
+        const a = std.math.pow(f64, @as(f64, @floatFromInt(i)) / 255.0, 1.0 / text_gamma);
+        const c = @min(a + a * (1.0 - a) * text_contrast, 1.0);
+        o.* = @intFromFloat(@round(c * 255.0));
+    }
+    break :blk t;
+};
+
+/// Runs the atlas's coverage through `thicken`.
+fn thickenAtlas(tex: rl.Texture2D) void {
+    const img = rl.LoadImageFromTexture(tex);
+    defer rl.UnloadImage(img);
+    if (img.data == null or img.format != rl.PIXELFORMAT_UNCOMPRESSED_GRAY_ALPHA) return;
+    const n: usize = @intCast(img.width * img.height);
+    const px: [*]u8 = @ptrCast(img.data.?);
+    for (0..n) |i| px[2 * i + 1] = thicken[px[2 * i + 1]];
+    rl.UpdateTexture(tex, img.data);
+}
+
 /// Codepoint ranges baked into the atlas.
 const ranges = [_][2]u21{
     .{ 0x0020, 0x007E }, // ASCII
@@ -96,6 +124,7 @@ pub fn load(gpa: Allocator, io: Io, path: ?[]const u8, size: i32) LoadError!Font
     }
     // Glyphs are rasterized at the exact size and drawn at integer positions.
     rl.SetTextureFilter(font.texture, rl.TEXTURE_FILTER_POINT);
+    thickenAtlas(font.texture);
 
     const m = @as(usize, @intCast(rl.GetGlyphIndex(font, 'M')));
     const advance: f32 = if (font.glyphs[m].advanceX > 0)
@@ -326,10 +355,17 @@ pub const Ligatures = struct {
         defer l.gpa.free(pixels);
         for (0..n) |i| {
             pixels[2 * i] = 255;
-            pixels[2 * i + 1] = bitmap[i];
+            pixels[2 * i + 1] = thicken[bitmap[i]];
         }
         const tex = rl.LoadTextureFromImage(.{ .data = pixels.ptr, .width = w, .height = h, .mipmaps = 1, .format = rl.PIXELFORMAT_UNCOMPRESSED_GRAY_ALPHA });
         rl.SetTextureFilter(tex, rl.TEXTURE_FILTER_POINT);
         return .{ .tex = tex, .x = x, .y = y };
     }
 };
+
+test "thicken: 0 and full stay put, the middle gets more solid, in order" {
+    try std.testing.expectEqual(0, thicken[0]);
+    try std.testing.expectEqual(255, thicken[255]);
+    try std.testing.expect(thicken[128] > 128);
+    for (1..256) |i| try std.testing.expect(thicken[i] >= thicken[i - 1]);
+}
