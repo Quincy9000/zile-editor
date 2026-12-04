@@ -252,7 +252,10 @@ code actions, buffers, jumplist, registers, terminals.
   their rows. While typing, `←` `→` `Home` `End` move the cursor
   (`LineInput` has one).
 - **Preview pane** shows highlighted file contents at the target line, or the
-  doc for help items. It collapses on narrow windows.
+  doc for help items. It collapses on narrow windows. The rows and the text
+  never wait for the colours: a big file, or a grammar not loaded yet, is
+  coloured on the picker's own thread (`picker/Colorer.zig`) and the colours
+  come in when ready; moving on or closing stops it part way.
 - **Help is data.** Command docs, the keymap and `docs/*.md` (embedded, one
   entry per heading) are all searchable.
 
@@ -456,6 +459,14 @@ converted within a single line, so the rope needs no UTF-16 bookkeeping.
   same functions (`History.undo(gpa, target: anytype)`). `Editor.tick`
   reparses incrementally (at most once per frame) and highlights only the
   visible byte range, cached by tree version.
+- **Big files** (256 KB and up) get their first parse on a thread of their
+  own (`Syntax.updateSoon`): the text shows at once, uncoloured, and the
+  thread wakes the editor when the tree is in (a 6 MB file: first frame in
+  ~40 ms, colours at ~480 ms, instead of nothing for ~460 ms). Edits made
+  meanwhile reach the tree as one edit, from the first change to the last
+  (`core/text_change.zig`), and an incremental reparse. What needs the tree
+  right away (text objects, folds) waits for it; what is drawn every frame
+  (sticky context) does without it until then (`Syntax.parsing`).
 - **Queries:** the grammar repos' own `highlights.scm` (nvim-style capture
   names), mapped to theme styles by longest dotted prefix
   (`syntax/highlight.zig`). Later captures override earlier ones. Predicates
@@ -659,7 +670,7 @@ word. `<Esc>` in normal mode clears the highlight. Smart case, literal text
 
 Current state: `lsp/Client.zig` (stdio transport, reader thread, messages held
 until `initialize` is answered), `lsp/Lsp.zig` (one instance per server,
-full-text `didChange` once per frame, diagnostics by path, request
+one `didChange` per frame, diagnostics by path, request
 bookkeeping), `lsp/Completion.zig`. Servers are a built-in table in
 `Lsp.servers` (no config yet, see below); each starts when the first file of
 its language opens in a project.
@@ -671,8 +682,13 @@ Completion trigger characters come from each server's `initialize` reply;
 completion matching uses `filterText` (clangd labels carry a bullet or
 signature).
 Gotcha: empty params must be `struct {}{}`; `.{}` serializes as `[]` and zls
-exits with a ParseError. Next: per-language server config, incremental sync,
-signature help, code actions, rename, formatting.
+exits with a ParseError. Next: per-language server config.
+
+**Sync:** each document keeps the text its server has (`Doc.sent`); a change
+sends only the span between what the old and new texts start and end with
+(`core/text_change.zig`, compared 16 or 32 bytes at a time) when the server
+takes edits (`textDocumentSync` change 2: zls, clangd, ...), else the whole
+text. A keystroke in a 6 MB file is a few bytes through the pipe, not 6 MB.
 
 **Inlay hints** (type and parameter labels, `SPC t v` toggles): the server is
 asked (`textDocument/inlayHint`) for the lines in view and a screenful either
@@ -955,7 +971,7 @@ itself when a window opens.
    visual-mode operators.
 4. **(done)** Tree-sitter highlighting (zig, c, json, python, rust) in buffers
    and picker previews; `/` search.
-5. **(done, zls only, not configurable yet)** LSP: full-document sync,
+5. **(done, zls only, not configurable yet)** LSP: document sync,
    diagnostics (underline, colored line number, end-of-line message, picker),
    definition/references (jump or picker), hover, completion popup (auto on
    `.` and after two identifier chars; `C-n`/`C-p`/arrows move, `Tab`/`RET`/
@@ -977,8 +993,8 @@ terminal contents meanwhile.
 
 The version is written once, in `build.zig.zon`, and goes up with each
 commit. The build hands it to the program (`src/version.zig`): the start
-screen's title and `zile --version` show it, with "debug" after it in a
-debug build.
+screen's title and `zile --version` show it, with a `d` after it in a
+debug build (`0.13.0d`).
 
 ## Debugging
 

@@ -187,6 +187,7 @@ pub fn cycleCase(ed: *Editor) !void {
 pub fn contextLines(ed: *Editor, out: []usize) []usize {
     if (!ed.options.sticky_context or ed.ghost != null) return out[0..0];
     const s = if (ed.buffer.syntax) |*sx| sx else return out[0..0];
+    if (s.parsing()) return out[0..0];
     const t = ed.text();
     const top = row_model.topRow(ed).line;
     var lines = syntax_objects.contextLines(s, t, top, out);

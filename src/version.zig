@@ -5,5 +5,5 @@ const builtin = @import("builtin");
 
 pub const number: []const u8 = @import("build_info").version;
 
-/// "0.1.0", or "0.1.0 debug".
-pub const text: []const u8 = number ++ if (builtin.mode == .debug) " debug" else "";
+/// "0.1.0", or "0.1.0d" in a debug build.
+pub const text: []const u8 = number ++ if (builtin.mode == .debug) "d" else "";

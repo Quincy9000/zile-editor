@@ -169,7 +169,7 @@ pub fn main(init: std.process.Init) !void {
     // raylib closes the window on Esc by default; Esc is a mode key here.
     rl.SetExitKey(rl.KEY_NULL);
     try glfw.install();
-    ed.wake_fn = glfw.wake;
+    Editor.setFrontEndWake(glfw.wake);
     ed.registers.clipboard = .{ .get = clipboardGet, .set = clipboardSet };
     // Sleep until input arrives instead of redrawing at 60 fps. Worker threads
     // (LSP, terminal) will call glfw.wake() when they have results.

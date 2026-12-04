@@ -8,6 +8,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Editor = @import("../Editor.zig");
 const Engine = @import("Engine.zig");
+const Colorer = @import("Colorer.zig");
 const Items = @import("Items.zig");
 const fuzzy = @import("fuzzy.zig");
 const sources = @import("sources.zig");
@@ -39,6 +40,10 @@ top: usize = 0,
 preview: sources.Preview = .{},
 /// Item index the preview currently shows.
 preview_for: ?u32 = null,
+/// Bumped for every preview, so colours for one never land on another.
+preview_gen: u32 = 0,
+/// Colours previews on its own thread (started by the first that needs it).
+colorer: ?*Colorer = null,
 /// Lines the preview is scrolled past its usual start (`J` / `K`), and the
 /// row it was scrolled on (another row starts at the top again).
 preview_scroll: usize = 0,
@@ -106,6 +111,7 @@ pub fn destroy(p: *Picker) void {
     p.dropGlobal();
     p.query.deinit(gpa);
     if (p.want_select) |w| gpa.free(w);
+    if (p.colorer) |k| k.destroy();
     p.preview.text.deinit(gpa);
     p.preview.styles.deinit(gpa);
     gpa.destroy(p);
@@ -351,12 +357,39 @@ pub fn updatePreview(p: *Picker) void {
         return;
     };
     const index = if (p.resultAt(p.selected)) |i| p.snap.results[i].index else (1 << 31) | p.gsnap.results[p.globalAt(p.selected).?].index;
-    if (p.preview_for == index) return;
+    if (p.preview_for == index) return p.takeColors();
     p.preview_for = index;
+    p.preview_gen +%= 1;
     sources.preview(p.kind, p.ed, item, &p.preview) catch |err| {
         p.preview.clear();
         p.preview.text.print(p.ed.gpa, "(preview failed: {s})", .{@errorName(err)}) catch {};
     };
+    if (p.preview.later) |lang| p.sendColors(lang);
+}
+
+/// Has the preview coloured off the main thread: the rows and the text are
+/// drawn meanwhile, the colours come when ready.
+fn sendColors(p: *Picker, lang: *@import("../syntax/languages.zig").Language) void {
+    const k = p.colorer orelse k: {
+        const k = Colorer.create(p.ed.gpa, p.ed.io, p.ed.wake_fn) catch {
+            p.preview.later = null;
+            return;
+        };
+        p.colorer = k;
+        break :k k;
+    };
+    k.send(p.preview_gen, lang, p.preview.text.items) catch {
+        p.preview.later = null;
+    };
+}
+
+/// The preview's colours, once the `Colorer` has them.
+fn takeColors(p: *Picker) void {
+    if (p.preview.later == null) return;
+    const styles = (p.colorer orelse return).take(p.preview_gen) orelse return;
+    p.preview.styles.deinit(p.ed.gpa);
+    p.preview.styles = .fromOwnedSlice(styles);
+    p.preview.later = null;
 }
 
 /// What accepting the current selection does. Strings are owned by the caller.

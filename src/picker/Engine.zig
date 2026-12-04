@@ -75,10 +75,6 @@ home_filter: bool = false,
 /// rows from elsewhere, fewer folders deep, shorter.
 path_rank: bool = false,
 
-/// A child process the producer is reading from (e.g. rg), killed on destroy
-/// so the worker's read ends promptly. 0 when none.
-child_pid: std.atomic.Value(std.posix.pid_t) = .init(0),
-
 mutex: Io.Mutex = .init,
 /// Signals the worker: query changed or stop requested.
 work: Io.Condition = .init,
@@ -91,6 +87,9 @@ query_len: usize = 0,
 query_gen: u64 = 0,
 stop: bool = false,
 out: Snapshot = .{},
+/// A child process the producer is reading from (e.g. rg), killed on
+/// destroy so the worker's read ends promptly. 0 when none.
+child_pid: std.posix.pid_t = 0,
 
 // Worker-thread only.
 w_query: [max_query_len]u8 = undefined,
@@ -121,10 +120,11 @@ pub fn destroy(e: *Engine) void {
     if (e.thread) |t| {
         e.mutex.lockUncancelable(e.io);
         e.stop = true;
+        // Under the lock: the worker can't reap the child (and its pid be
+        // reused) in between.
+        if (e.child_pid != 0) std.posix.kill(e.child_pid, std.posix.SIG.TERM) catch {};
         e.mutex.unlock(e.io);
         e.work.signal(e.io);
-        const pid = e.child_pid.load(.acquire);
-        if (pid != 0) std.posix.kill(pid, std.posix.SIG.TERM) catch {};
         t.join();
     }
     e.w_matches.deinit(e.gpa);
@@ -165,6 +165,23 @@ pub fn waitFor(e: *Engine, gen: u64) void {
 pub fn checkpoint(e: *Engine) error{Canceled}!void {
     if (!e.takeQuery()) return error.Canceled;
     e.matchPass(false);
+}
+
+/// For producers: records the child process they read from, for `destroy`
+/// to kill. Fails with `Canceled` if the engine is already stopping, as
+/// `destroy` has looked for a child to kill by then.
+pub fn setChild(e: *Engine, pid: std.posix.pid_t) error{Canceled}!void {
+    e.mutex.lockUncancelable(e.io);
+    defer e.mutex.unlock(e.io);
+    if (e.stop) return error.Canceled;
+    e.child_pid = pid;
+}
+
+/// For producers, before reaping the child set with `setChild`.
+pub fn clearChild(e: *Engine) void {
+    e.mutex.lockUncancelable(e.io);
+    defer e.mutex.unlock(e.io);
+    e.child_pid = 0;
 }
 
 /// Copies the shared query into worker state. Returns false if stopping.

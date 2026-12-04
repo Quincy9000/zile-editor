@@ -680,8 +680,9 @@ resume_query: std.ArrayList(u8) = .empty,
 /// (except the root), and its display form ("~/src/").
 browse_dir: std.ArrayList(u8) = .empty,
 browse_label: std.ArrayList(u8) = .empty,
-/// Wakes the UI loop from worker threads (glfw.wake in the app, no-op in tests).
-wake_fn: *const fn () void = noWake,
+/// Wakes the UI loop from worker threads: the front end's wake-up once it
+/// is running (`setFrontEndWake`), a no-op before and in tests.
+wake_fn: *const fn () void = wakeFrontEnd,
 
 pending: [km.max_sequence]KeyEvent = undefined,
 pending_len: usize = 0,
@@ -1095,6 +1096,20 @@ should_quit: bool = false,
 
 pub fn noWake() void {}
 
+/// The running front end's wake-up (glfw's, the terminal's pipe).
+var front_end_wake: std.atomic.Value(?*const fn () void) = .init(null);
+
+/// The front end is up: `wake_fn` reaches it, also for what started before
+/// it did and kept `wake_fn` (the start screen's picker, the language
+/// server of a file named on the command line). Null when it stops.
+pub fn setFrontEndWake(f: ?*const fn () void) void {
+    front_end_wake.store(f, .release);
+}
+
+fn wakeFrontEnd() void {
+    if (front_end_wake.load(.acquire)) |f| f();
+}
+
 /// Starts with one empty scratch buffer; `openFile` replaces it while untouched.
 pub fn init(gpa: Allocator, io: Io) !Editor {
     var keymap: km.Keymap = .init(gpa);
@@ -1262,7 +1277,7 @@ pub fn highlightView(ed: *Editor) void {
     git_ops.updateGit(ed);
     if (ed.buffer.syntax) |*s| {
         const t = ed.text();
-        s.update(t);
+        s.updateSoon(ed.gpa, t, ed.wake_fn);
         // While a scroll glides, the lines in view are the ones around where
         // the text is drawn, some rows from `top`.
         const off = ed.view.drawOffset();

@@ -125,7 +125,8 @@ pub fn run(gpa: Allocator, io: Io, ed: *Editor, opts: Options) !void {
     }
     _ = std.c.fcntl(wake_fds[1], F_SETFL, @as(c_int, O_NONBLOCK));
     _ = std.c.fcntl(wake_fds[0], F_SETFL, @as(c_int, O_NONBLOCK));
-    ed.wake_fn = wake;
+    Editor.setFrontEndWake(wake);
+    defer Editor.setFrontEndWake(null);
     if (tty) ed.registers.clipboard = .{ .get = clipboardGet, .set = clipboardSet };
 
     var grid: Grid = .{};

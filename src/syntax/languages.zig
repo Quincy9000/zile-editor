@@ -2,7 +2,8 @@
 //! highlight queries, and query predicate evaluation.
 //!
 //! Queries are compiled lazily on first use and live for the whole process.
-//! Main thread only.
+//! A picker's preview is coloured on its own thread, so compiling one is
+//! guarded (`Language.loading`); everything else here is main thread only.
 
 const std = @import("std");
 const c = @import("tree_sitter");
@@ -24,29 +25,42 @@ pub const Language = struct {
     query_failed: bool = false,
     injection_query: ?*InjectionQuery = null,
     injection_failed: bool = false,
+    /// Held while one of the queries compiles: the other thread waits for
+    /// it rather than compiling it again.
+    loading: std.atomic.Value(bool) = .init(false),
 
     /// The compiled injection query, if it has one (and it compiles).
     pub fn injections(lang: *Language) ?*const InjectionQuery {
-        if (lang.injection_query) |q| return q;
-        if (lang.injection_failed or lang.injections_source.len == 0) return null;
-        lang.injection_query = InjectionQuery.load(lang) catch |err| blk: {
-            std.log.warn("{s} injection query: {s}", .{ lang.name, @errorName(err) });
-            lang.injection_failed = true;
-            break :blk null;
-        };
-        return lang.injection_query;
+        if (lang.injections_source.len == 0) return null;
+        return lang.lazy(InjectionQuery, "injection_query", "injection_failed");
+    }
+
+    /// Whether `highlights` has been tried (a first one compiles the query,
+    /// which takes a moment).
+    pub fn loaded(lang: *const Language) bool {
+        return @atomicLoad(?*Query, &lang.query, .acquire) != null or @atomicLoad(bool, &lang.query_failed, .acquire);
     }
 
     /// The compiled highlight query, or null if it failed to compile.
     pub fn highlights(lang: *Language) ?*const Query {
-        if (lang.query) |q| return q;
-        if (lang.query_failed) return null;
-        lang.query = Query.load(lang) catch |err| blk: {
-            std.log.warn("{s} highlight query: {s}", .{ lang.name, @errorName(err) });
-            lang.query_failed = true;
-            break :blk null;
+        return lang.lazy(Query, "query", "query_failed");
+    }
+
+    /// `lang.<field>`, compiled the first time (by one thread).
+    fn lazy(lang: *Language, comptime Q: type, comptime field: []const u8, comptime failed: []const u8) ?*const Q {
+        if (@atomicLoad(?*Q, &@field(lang, field), .acquire)) |q| return q;
+        if (@atomicLoad(bool, &@field(lang, failed), .acquire)) return null;
+        while (lang.loading.cmpxchgWeak(false, true, .acquire, .monotonic) != null) std.Thread.yield() catch {};
+        defer lang.loading.store(false, .release);
+        if (@field(lang, field)) |q| return q;
+        if (@field(lang, failed)) return null;
+        const q = Q.load(lang) catch |err| {
+            std.log.warn("{s} {s}: {s}", .{ lang.name, field, @errorName(err) });
+            @atomicStore(bool, &@field(lang, failed), true, .release);
+            return null;
         };
-        return lang.query;
+        @atomicStore(?*Q, &@field(lang, field), q, .release);
+        return q;
     }
 };
 
@@ -364,31 +378,42 @@ fn stringValue(ts: *c.TSQuery, id: u32) []const u8 {
     return s[0..len];
 }
 
+/// Set from another thread to stop a parse or a query run part way.
+pub const Cancel = std.atomic.Value(bool);
+
+/// Tree-sitter's progress callback (`TSParseState`, `TSQueryCursorState`):
+/// stops once the `Cancel` in its payload is set.
+pub fn stopWhenCanceled(comptime State: type) *const fn ([*c]State) callconv(.c) bool {
+    return struct {
+        fn f(state: [*c]State) callconv(.c) bool {
+            const cancel: *const Cancel = @ptrCast(@alignCast(state.*.payload.?));
+            return cancel.load(.monotonic);
+        }
+    }.f;
+}
+
 /// Runs `q` over `[start, end)` of the tree, writing a style for every byte
 /// into `out` (indexed from `start`). Later captures override earlier ones,
-/// so specific patterns (listed after general ones) win.
-pub fn run(q: *const Query, cursor: *c.TSQueryCursor, root: c.TSNode, text: []const u8, start: usize, end: usize, out: []Style) void {
+/// so specific patterns (listed after general ones) win. Stops part way
+/// once `cancel` is set.
+pub fn run(q: *const Query, cursor: *c.TSQueryCursor, root: c.TSNode, text: []const u8, start: usize, end: usize, out: []Style, cancel: ?*const Cancel) void {
     @memset(out, .none);
-    _ = c.ts_query_cursor_set_byte_range(cursor, @intCast(start), @intCast(end));
-    c.ts_query_cursor_exec(cursor, q.ts, root);
-    var m: c.TSQueryMatch = undefined;
-    var capture_index: u32 = 0;
-    while (c.ts_query_cursor_next_capture(cursor, &m, &capture_index)) {
-        const cap = m.captures[capture_index];
-        const style = q.capture_styles[cap.index];
-        if (style == .none) continue;
-        if (!q.matches(m, text)) continue;
-        const s = @max(c.ts_node_start_byte(cap.node), start);
-        const e = @min(c.ts_node_end_byte(cap.node), end);
-        if (e > s) @memset(out[s - start .. e - start], style);
-    }
+    overlay(q, cursor, root, text, start, end, out, cancel);
 }
 
 /// Like `run`, over styles already there: only bytes a capture styles
 /// change (another language's highlights over its host's).
-pub fn overlay(q: *const Query, cursor: *c.TSQueryCursor, root: c.TSNode, text: []const u8, start: usize, end: usize, out: []Style) void {
+pub fn overlay(q: *const Query, cursor: *c.TSQueryCursor, root: c.TSNode, text: []const u8, start: usize, end: usize, out: []Style, cancel: ?*const Cancel) void {
     _ = c.ts_query_cursor_set_byte_range(cursor, @intCast(start), @intCast(end));
-    c.ts_query_cursor_exec(cursor, q.ts, root);
+    // Kept by the cursor while it runs.
+    const options: c.TSQueryCursorOptions = .{
+        .payload = if (cancel) |flag| @ptrCast(@constCast(flag)) else null,
+        .progress_callback = stopWhenCanceled(c.TSQueryCursorState),
+    };
+    if (cancel != null)
+        c.ts_query_cursor_exec_with_options(cursor, q.ts, root, &options)
+    else
+        c.ts_query_cursor_exec(cursor, q.ts, root);
     var m: c.TSQueryMatch = undefined;
     var capture_index: u32 = 0;
     while (c.ts_query_cursor_next_capture(cursor, &m, &capture_index)) {

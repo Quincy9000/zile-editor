@@ -15,6 +15,7 @@ const Text = @import("../core/Text.zig");
 
 const Lsp = @This();
 const balance = @import("balance.zig");
+const text_change = @import("../core/text_change.zig");
 const config = @import("../config/config.zig");
 const state_files = @import("../editor/state_files.zig");
 const formatting = @import("../editor/formatting.zig");
@@ -52,6 +53,8 @@ can_resolve_lens: bool = false,
 can_resolve_action: bool = false,
 can_code_action: bool = false,
 can_resolve_completion: bool = false,
+/// The server takes changes as edits (`textDocumentSync` 2), not whole texts.
+incremental: bool = false,
 /// The latest workspace-symbol request: answers to older ones are stale.
 ws_request: i64 = -1,
 sig_retriggers: std.ArrayList(u8) = .empty,
@@ -86,6 +89,15 @@ const Doc = struct {
     /// errors are reported too.
     shadow: bool = false,
     shadow_version: i32 = 0,
+    /// The texts the server has (owned), for sending only what changed.
+    sent: []u8 = &.{},
+    shadow_sent: []u8 = &.{},
+
+    fn deinit(d: *Doc, gpa: Allocator) void {
+        gpa.free(d.uri);
+        gpa.free(d.sent);
+        gpa.free(d.shadow_sent);
+    }
 };
 
 pub const Severity = enum(u8) { err = 1, warning = 2, info = 3, hint = 4 };
@@ -411,7 +423,7 @@ pub fn deinit(l: *Lsp) void {
     while (titles.next()) |t| gpa.free(t.*);
     l.progress_titles.deinit(gpa);
     var docs = l.docs.valueIterator();
-    while (docs.next()) |d| gpa.free(d.uri);
+    while (docs.next()) |d| d.deinit(gpa);
     l.docs.deinit(gpa);
     for (l.diagnostics.keys(), l.diagnostics.values()) |k, v| {
         gpa.free(k);
@@ -467,33 +479,29 @@ pub fn diagnosticsFor(l: *const Lsp, path: []const u8) []const Diagnostic {
 // ---------------------------------------------------------------------------
 // Document sync
 
-/// Opens new documents and sends changed text (whole-document sync).
+/// Opens new documents and sends what changed in the others.
 pub fn sync(l: *Lsp, ed: *Editor) !void {
     for (ed.buffers.items) |b| {
         if (!l.wants(b)) continue;
         if (l.docs.getPtr(b)) |doc| {
             if (doc.synced == b.edit_version) continue;
-            const text = try serverText(l.gpa, b, doc);
-            defer l.gpa.free(text);
             doc.version += 1;
             doc.synced = b.edit_version;
-            try l.client.notify("textDocument/didChange", .{
-                .textDocument = .{ .uri = doc.uri, .version = doc.version },
-                .contentChanges = &[_]struct { text: []const u8 }{.{ .text = text }},
-            });
+            try l.sendChange(doc.uri, doc.version, &doc.sent, try serverText(l.gpa, b, doc));
             try l.syncShadow(b, doc);
         } else {
             const abs = try ed.absolutePath(b.path.?);
             defer l.gpa.free(abs);
-            const uri = try Client.uriFromPath(l.gpa, abs);
-            errdefer l.gpa.free(uri);
-            var doc: Doc = .{ .uri = uri, .version = 1, .synced = b.edit_version };
-            const text = try serverText(l.gpa, b, &doc);
-            defer l.gpa.free(text);
-            try l.docs.put(l.gpa, b, doc);
+            var doc: Doc = .{ .uri = try Client.uriFromPath(l.gpa, abs), .version = 1, .synced = b.edit_version };
+            {
+                // Until the map has it.
+                errdefer doc.deinit(l.gpa);
+                doc.sent = try serverText(l.gpa, b, &doc);
+                try l.docs.put(l.gpa, b, doc);
+            }
             try l.syncShadow(b, l.docs.getPtr(b).?);
             try l.client.notify("textDocument/didOpen", .{
-                .textDocument = .{ .uri = uri, .languageId = l.languageId(b), .version = 1, .text = text },
+                .textDocument = .{ .uri = doc.uri, .languageId = l.languageId(b), .version = 1, .text = doc.sent },
             });
         }
     }
@@ -514,6 +522,8 @@ fn syncShadow(l: *Lsp, b: *Buffer, doc: *Doc) !void {
     if (doc.unclosed == null) {
         if (!doc.shadow) return;
         doc.shadow = false;
+        l.gpa.free(doc.shadow_sent);
+        doc.shadow_sent = &.{};
         const uri = try shadowUri(l.gpa, doc.uri);
         defer l.gpa.free(uri);
         try l.client.notify("textDocument/didClose", .{ .textDocument = .{ .uri = uri } });
@@ -522,19 +532,32 @@ fn syncShadow(l: *Lsp, b: *Buffer, doc: *Doc) !void {
     const uri = try shadowUri(l.gpa, doc.uri);
     defer l.gpa.free(uri);
     const text = try fullText(l.gpa, b);
-    defer l.gpa.free(text);
     doc.shadow_version += 1;
-    if (!doc.shadow) {
-        doc.shadow = true;
-        try l.client.notify("textDocument/didOpen", .{
-            .textDocument = .{ .uri = uri, .languageId = l.languageId(b), .version = doc.shadow_version, .text = text },
-        });
-    } else {
-        try l.client.notify("textDocument/didChange", .{
-            .textDocument = .{ .uri = uri, .version = doc.shadow_version },
-            .contentChanges = &[_]struct { text: []const u8 }{.{ .text = text }},
-        });
-    }
+    if (doc.shadow) return l.sendChange(uri, doc.shadow_version, &doc.shadow_sent, text);
+    l.gpa.free(doc.shadow_sent);
+    doc.shadow_sent = text;
+    doc.shadow = true;
+    try l.client.notify("textDocument/didOpen", .{
+        .textDocument = .{ .uri = uri, .languageId = l.languageId(b), .version = doc.shadow_version, .text = text },
+    });
+}
+
+/// Tells the server document `uri` is now `text` (taken), and keeps that as
+/// `sent.*`, the text it had: only the part between what the two start and
+/// end with goes, when the server takes edits.
+fn sendChange(l: *Lsp, uri: []const u8, version: i32, sent: *[]u8, text: []u8) !void {
+    // Not sent: the server still has the old text.
+    errdefer l.gpa.free(text);
+    const id = .{ .uri = uri, .version = version };
+    if (l.incremental) try l.client.notify("textDocument/didChange", .{
+        .textDocument = id,
+        .contentChanges = &[_]text_change.Change{text_change.between(sent.*, text)},
+    }) else try l.client.notify("textDocument/didChange", .{
+        .textDocument = id,
+        .contentChanges = &[_]struct { text: []const u8 }{.{ .text = text }},
+    });
+    l.gpa.free(sent.*);
+    sent.* = text;
 }
 
 /// What the server is sent: the document, closed at the end if it is
@@ -570,8 +593,8 @@ pub fn didSave(l: *Lsp, b: *Buffer) void {
 
 /// Call before a buffer is destroyed or reused for another file.
 pub fn closeBuffer(l: *Lsp, b: *Buffer) void {
-    const doc = l.docs.fetchRemove(b) orelse return;
-    defer l.gpa.free(doc.value.uri);
+    var doc = l.docs.fetchRemove(b) orelse return;
+    defer doc.value.deinit(l.gpa);
     l.client.notify("textDocument/didClose", .{ .textDocument = .{ .uri = doc.value.uri } }) catch {};
     if (doc.value.shadow) if (shadowUri(l.gpa, doc.value.uri)) |su| {
         defer l.gpa.free(su);
@@ -990,6 +1013,11 @@ fn dispatch(l: *Lsp, ed: *Editor, msg: std.json.Value) !void {
             l.can_code_action = field(caps, "codeActionProvider") != null and provides(field(caps, "codeActionProvider"));
             l.can_resolve_completion = provides(field(field(caps, "completionProvider"), "resolveProvider"));
             l.can_format_range = provides(field(caps, "documentRangeFormattingProvider"));
+            // A number, or an object with the number as `change`.
+            const sync_kind = field(caps, "textDocumentSync");
+            l.incremental = for ([_]?std.json.Value{ sync_kind, field(sync_kind, "change") }) |v| {
+                if (v) |x| if (x == .integer and x.integer == 2) break true;
+            } else false;
             const sig = field(caps, "signatureHelpProvider");
             inline for (.{ .{ "triggerCharacters", &l.sig_triggers }, .{ "retriggerCharacters", &l.sig_retriggers } }) |f| {
                 if (field(sig, f[0])) |tc| if (tc == .array) {

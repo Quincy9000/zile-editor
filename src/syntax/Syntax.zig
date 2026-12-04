@@ -4,12 +4,16 @@
 //! Edits are reported (`noteInsert`/`noteDelete`) before they are applied, so
 //! the tree can be adjusted with `ts_tree_edit`; `update` then reparses
 //! incrementally, at most once per frame.
+//!
+//! A big text's first parse runs on a thread of its own (`updateSoon`): the
+//! file shows at once, and its colours come when the parse is done.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const c = @import("tree_sitter");
 const Text = @import("../core/Text.zig");
 const languages = @import("languages.zig");
+const text_change = @import("../core/text_change.zig");
 
 pub const Style = languages.Style;
 
@@ -23,6 +27,8 @@ tree: ?*c.TSTree = null,
 dirty: bool = true,
 /// Bumped on every parse.
 version: u64 = 0,
+/// The first parse, while it runs on its own thread (`updateSoon`).
+background: ?*Background = null,
 
 /// The languages inside this one (markdown's text and code fences), parsed
 /// for `injected_version`: only highlighting needs them.
@@ -60,6 +66,11 @@ pub fn init(lang: *languages.Language) ?Syntax {
 }
 
 pub fn deinit(s: *Syntax, gpa: Allocator) void {
+    if (s.background) |job| {
+        job.cancel.store(true, .monotonic);
+        job.thread.join();
+        job.destroy();
+    }
     freeInjected(gpa, &s.injected);
     if (s.tree) |t| c.ts_tree_delete(t);
     c.ts_query_cursor_delete(s.cursor);
@@ -110,8 +121,13 @@ pub fn noteDelete(s: *Syntax, t: *const Text, start: usize, end: usize) void {
     c.ts_tree_edit(tree, &edit);
 }
 
-/// Reparses if the text changed (incrementally, reusing the edited tree).
+/// Reparses if the text changed (incrementally, reusing the edited tree),
+/// first waiting for a parse running on its own thread.
 pub fn update(s: *Syntax, t: *const Text) void {
+    if (s.background) |job| {
+        s.background = null;
+        s.adopt(job, t);
+    }
     if (!s.dirty) return;
     const bytes = t.slice(0, t.len());
     const new = c.ts_parser_parse_string(s.parser, s.tree, bytes.ptr, @intCast(bytes.len)) orelse return;
@@ -121,6 +137,112 @@ pub fn update(s: *Syntax, t: *const Text) void {
     s.version += 1;
 }
 
+/// Texts this big or bigger get their first parse on a thread of their own
+/// by `updateSoon`: some 20 ms of parsing (a 6 MB file takes half a second).
+pub const background_min = 256 * 1024;
+
+/// `update` for drawing, which needn't wait for the tree: a big text's
+/// first parse goes to a thread of its own (no tree, so no colours, until
+/// then), which calls `wake` when it is done, for the next call to take it.
+pub fn updateSoon(s: *Syntax, gpa: Allocator, t: *const Text, wake: *const fn () void) void {
+    if (s.background) |job| {
+        if (!job.done.load(.acquire)) return;
+    } else if (s.tree == null and s.dirty and t.len() >= background_min) {
+        if (Background.start(gpa, s.lang, t.slice(0, t.len()), wake)) |job| {
+            s.background = job;
+            return;
+        } else |_| {} // Parsed here instead.
+    }
+    s.update(t);
+}
+
+/// Whether the first parse is still running on its own thread: what is
+/// drawn every frame does without the tree rather than wait for it.
+pub fn parsing(s: *const Syntax) bool {
+    return s.background != null;
+}
+
+/// A parse on its own thread: its own parser, its own copy of the text.
+const Background = struct {
+    gpa: Allocator,
+    parser: *c.TSParser,
+    text: []u8,
+    wake: *const fn () void,
+    thread: std.Thread = undefined,
+    /// Set by the thread: `tree` is in (null if given up on).
+    done: std.atomic.Value(bool) = .init(false),
+    tree: ?*c.TSTree = null,
+    cancel: languages.Cancel = .init(false),
+
+    fn start(gpa: Allocator, lang: *languages.Language, text: []const u8, wake: *const fn () void) !*Background {
+        const parser = c.ts_parser_new() orelse return error.OutOfMemory;
+        errdefer c.ts_parser_delete(parser);
+        if (!c.ts_parser_set_language(parser, lang.ts())) return error.LanguageRefused;
+        const copy = try gpa.dupe(u8, text);
+        errdefer gpa.free(copy);
+        const job = try gpa.create(Background);
+        errdefer gpa.destroy(job);
+        job.* = .{ .gpa = gpa, .parser = parser, .text = copy, .wake = wake };
+        job.thread = try std.Thread.spawn(.{}, run, .{job});
+        return job;
+    }
+
+    fn run(job: *Background) void {
+        job.tree = parseUnless(job.parser, job.text, &job.cancel);
+        job.done.store(true, .release);
+        job.wake();
+    }
+
+    /// After the thread is joined.
+    fn destroy(job: *Background) void {
+        if (job.tree) |tree| c.ts_tree_delete(tree);
+        c.ts_parser_delete(job.parser);
+        job.gpa.free(job.text);
+        job.gpa.destroy(job);
+    }
+};
+
+/// Takes the tree `job` parses (waiting for it), moved on by the edits made
+/// since it copied the text: as one edit, from the first change to the last.
+fn adopt(s: *Syntax, job: *Background, t: *const Text) void {
+    job.thread.join();
+    defer job.destroy();
+    const tree = job.tree orelse return;
+    job.tree = null;
+    const now = t.slice(0, t.len());
+    const d = text_change.span(job.text, now);
+    const edited = d.old_end != d.start or d.new_end != d.start;
+    if (edited) {
+        const old_end = text_change.position(job.text, d.old_end);
+        c.ts_tree_edit(tree, &.{
+            .start_byte = @intCast(d.start),
+            .old_end_byte = @intCast(d.old_end),
+            .new_end_byte = @intCast(d.new_end),
+            // The lines before the change are the same in both.
+            .start_point = point(t, d.start),
+            .old_end_point = .{ .row = @intCast(old_end.line), .column = @intCast(old_end.character) },
+            .new_end_point = point(t, d.new_end),
+        });
+    }
+    if (s.tree) |old| c.ts_tree_delete(old);
+    s.tree = tree;
+    s.dirty = edited;
+    s.version += 1;
+}
+
+/// Parses `text` from scratch; null if `cancel` is set part way.
+fn parseUnless(parser: *c.TSParser, text: []const u8, cancel: ?*const languages.Cancel) ?*c.TSTree {
+    return c.ts_parser_parse_with_options(parser, null, .{
+        .payload = @ptrCast(@constCast(&text)),
+        .read = readSlice,
+        .encoding = c.TSInputEncodingUTF8,
+        .decode = null,
+    }, .{
+        .payload = if (cancel) |flag| @ptrCast(@constCast(flag)) else null,
+        .progress_callback = if (cancel != null) languages.stopWhenCanceled(c.TSParseState) else null,
+    });
+}
+
 /// Computes styles for `[start, end)` unless already cached.
 pub fn highlight(s: *Syntax, gpa: Allocator, t: *const Text, start: usize, end: usize) Allocator.Error!void {
     if (s.hl_version == s.version and s.hl_start == start and s.styles.items.len == end - start) return;
@@ -128,14 +250,14 @@ pub fn highlight(s: *Syntax, gpa: Allocator, t: *const Text, start: usize, end: 
     const q = s.lang.highlights() orelse return;
     const text = t.slice(0, t.len());
     try s.styles.resize(gpa, end - start);
-    languages.run(q, s.cursor, c.ts_tree_root_node(tree), text, start, end, s.styles.items);
+    languages.run(q, s.cursor, c.ts_tree_root_node(tree), text, start, end, s.styles.items, null);
     if (s.lang.injections() != null) {
         if (s.injected_version != s.version) {
             freeInjected(gpa, &s.injected);
             try parseInjected(gpa, s.lang, c.ts_tree_root_node(tree), text, &s.injected);
             s.injected_version = s.version;
         }
-        overlayInjected(s.injected.items, s.cursor, text, start, end, s.styles.items);
+        overlayInjected(s.injected.items, s.cursor, text, start, end, s.styles.items, null);
     }
     s.hl_start = start;
     s.hl_version = s.version;
@@ -221,10 +343,10 @@ fn parseInjected(gpa: Allocator, lang: *languages.Language, root: c.TSNode, text
     }
 }
 
-fn overlayInjected(list: []const Injected, cursor: *c.TSQueryCursor, text: []const u8, start: usize, end: usize, out: []Style) void {
+fn overlayInjected(list: []const Injected, cursor: *c.TSQueryCursor, text: []const u8, start: usize, end: usize, out: []Style, cancel: ?*const languages.Cancel) void {
     for (list) |inj| {
         const q = inj.lang.highlights() orelse continue;
-        languages.overlay(q, cursor, c.ts_tree_root_node(inj.tree), text, start, end, out);
+        languages.overlay(q, cursor, c.ts_tree_root_node(inj.tree), text, start, end, out, cancel);
     }
 }
 
@@ -237,18 +359,39 @@ pub fn styleAt(s: *const Syntax, pos: usize) Style {
 /// Highlights standalone text (picker previews): parses it from scratch and
 /// fills `out` with one style per byte.
 pub fn highlightText(gpa: Allocator, lang: *languages.Language, text: []const u8, out: *std.ArrayList(Style)) Allocator.Error!void {
-    const q = lang.highlights() orelse return;
-    var s = init(lang) orelse return;
+    _ = try highlightTextUnless(gpa, lang, text, out, null);
+}
+
+/// `highlightText`, given up part way (false, `out` half done) once
+/// `cancel` is set: a picker's preview, coloured on its own thread.
+pub fn highlightTextUnless(gpa: Allocator, lang: *languages.Language, text: []const u8, out: *std.ArrayList(Style), cancel: ?*const languages.Cancel) Allocator.Error!bool {
+    const q = lang.highlights() orelse return true;
+    var s = init(lang) orelse return true;
     defer s.deinit(gpa);
-    const tree = c.ts_parser_parse_string(s.parser, null, text.ptr, @intCast(text.len)) orelse return;
+    const canceled = struct {
+        fn f(flag: ?*const languages.Cancel) bool {
+            return if (flag) |x| x.load(.monotonic) else false;
+        }
+    }.f;
+    const tree = parseUnless(s.parser, text, cancel) orelse return !canceled(cancel);
     defer c.ts_tree_delete(tree);
     try out.resize(gpa, text.len);
     const root = c.ts_tree_root_node(tree);
-    languages.run(q, s.cursor, root, text, 0, text.len, out.items);
+    languages.run(q, s.cursor, root, text, 0, text.len, out.items, cancel);
+    if (canceled(cancel)) return false;
     var injected: std.ArrayList(Injected) = .empty;
     defer freeInjected(gpa, &injected);
     try parseInjected(gpa, lang, root, text, &injected);
-    overlayInjected(injected.items, s.cursor, text, 0, text.len, out.items);
+    overlayInjected(injected.items, s.cursor, text, 0, text.len, out.items, cancel);
+    return !canceled(cancel);
+}
+
+/// `TSInput.read` over a `[]const u8` (the payload).
+fn readSlice(payload: ?*anyopaque, byte: u32, _: c.TSPoint, len: [*c]u32) callconv(.c) [*c]const u8 {
+    const text: *const []const u8 = @ptrCast(@alignCast(payload.?));
+    const rest = text.*[@min(byte, text.len)..];
+    len.* = @intCast(rest.len);
+    return rest.ptr;
 }
 
 test "incremental reparse after edits" {
@@ -275,6 +418,80 @@ test "incremental reparse after edits" {
     s.update(&t);
     try s.highlight(gpa, &t, 0, t.len());
     try std.testing.expect(s.styleAt(0) != .keyword);
+}
+
+/// A Zig text just big enough for `updateSoon` to parse it on its own thread.
+fn bigText(gpa: Allocator) !Text {
+    var big: std.ArrayList(u8) = .empty;
+    defer big.deinit(gpa);
+    while (big.items.len < background_min) try big.appendSlice(gpa, "const x = 1;\n");
+    return Text.init(gpa, big.items);
+}
+
+test "a big file's first parse is on its own thread, and keeps what was typed meanwhile" {
+    const gpa = std.testing.allocator;
+    var t = try bigText(gpa);
+    defer t.deinit(gpa);
+    var s = forPath("a.zig").?;
+    defer s.deinit(gpa);
+    const Woken = struct {
+        var flag: std.atomic.Value(bool) = .init(false);
+        fn wake() void {
+            flag.store(true, .release);
+        }
+    };
+    s.updateSoon(gpa, &t, Woken.wake);
+    try std.testing.expect(s.tree == null); // not waited for
+    try s.highlight(gpa, &t, 0, 20);
+    try std.testing.expectEqual(.none, s.styleAt(0));
+
+    // Typed while it parses, at both ends.
+    const insert = "\"hi\" ++ ";
+    s.noteInsert(&t, 10, insert);
+    try t.insert(gpa, 10, insert);
+    s.noteDelete(&t, t.len() - 13, t.len());
+    t.delete(t.len() - 13, t.len());
+
+    while (!Woken.flag.load(.acquire)) std.Thread.yield() catch {};
+    s.updateSoon(gpa, &t, Woken.wake);
+    try std.testing.expect(s.background == null);
+    try s.highlight(gpa, &t, 0, t.len());
+    try std.testing.expectEqual(.keyword, s.styleAt(0));
+    try std.testing.expectEqual(.string, s.styleAt(11));
+    try std.testing.expectEqual(.keyword, s.styleAt(t.lineStart(1000)));
+    // The tree is the text's: the same as parsing it afresh.
+    var fresh = forPath("a.zig").?;
+    defer fresh.deinit(gpa);
+    fresh.update(&t);
+    const sexp = struct {
+        fn f(tree: *c.TSTree) [*c]u8 {
+            return c.ts_node_string(c.ts_tree_root_node(tree));
+        }
+    }.f;
+    const ours = sexp(s.tree.?);
+    defer std.c.free(ours);
+    const theirs = sexp(fresh.tree.?);
+    defer std.c.free(theirs);
+    try std.testing.expectEqualStrings(std.mem.span(theirs), std.mem.span(ours));
+}
+
+test "a big file's first parse: what needs the tree waits for it, closing stops it" {
+    const gpa = std.testing.allocator;
+    var t = try bigText(gpa);
+    defer t.deinit(gpa);
+    const noWake = struct {
+        fn f() void {}
+    }.f;
+    {
+        var s = forPath("a.zig").?;
+        defer s.deinit(gpa);
+        s.updateSoon(gpa, &t, noWake);
+        s.update(&t);
+        try std.testing.expect(s.tree != null and !s.dirty);
+    }
+    var s = forPath("a.zig").?;
+    s.updateSoon(gpa, &t, noWake);
+    s.deinit(gpa);
 }
 
 test "config files: toml, yaml and json are highlighted" {

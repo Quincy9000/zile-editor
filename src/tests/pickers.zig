@@ -33,6 +33,97 @@ test "leader menu: rows keep their keys; a selection survives the menus" {
     try ed.feed("<Esc><Esc>");
 }
 
+test "the start screen, opened before the window or terminal is up, wakes it when its rows are in" {
+    const Woken = struct {
+        var n: std.atomic.Value(u32) = .init(0);
+        fn wake() void {
+            _ = n.fetchAdd(1, .monotonic);
+        }
+    };
+    var ed = try testEditor("");
+    defer ed.deinit();
+    // main.zig opens it first; the front end comes up after.
+    try ed.openPicker(.start, "");
+    Editor.setFrontEndWake(Woken.wake);
+    defer Editor.setFrontEndWake(null);
+    try ed.feed("iFind");
+    settlePicker(&ed);
+    try testing.expect(Woken.n.load(.monotonic) > 0);
+}
+
+/// Ticks the picker until its preview's colours are in (they come from
+/// another thread).
+fn settleColors(ed: *Editor) !void {
+    const p = ed.picker.?;
+    var waited: usize = 0;
+    while (p.preview.later != null) : (waited += 1) {
+        if (waited == 20_000) return error.ColorsNeverCame;
+        try testing.io.sleep(.fromMilliseconds(1), .awake);
+        p.updatePreview();
+    }
+}
+
+fn expectColored(ed: *Editor) !void {
+    const pv = &ed.picker.?.preview;
+    try testing.expectEqual(pv.text.items.len, pv.styles.items.len);
+    for (pv.styles.items) |st| {
+        if (st != .none) return;
+    }
+    return error.NotColored;
+}
+
+test "a picker's preview shows a big file's text at once, its colours come from another thread" {
+    var big: std.ArrayList(u8) = .empty;
+    defer big.deinit(testing.allocator);
+    for (0..1000) |_| try big.appendSlice(testing.allocator, "const x = 1;\n");
+    var ed = try support.testEditorAs("x.zig", big.items);
+    defer ed.deinit();
+    try ed.openPicker(.buffers, "");
+    settlePicker(&ed);
+    const p = ed.picker.?;
+    p.updatePreview();
+    try testing.expectEqualStrings(big.items, p.preview.text.items);
+    try testing.expect(p.preview.numbered);
+    try settleColors(&ed);
+    try testing.expectEqualStrings(big.items, p.preview.text.items);
+    try expectColored(&ed);
+}
+
+test "a small file in a loaded grammar is coloured with its text" {
+    var ed = try support.testEditorAs("x.zig", "const x = 1;\n");
+    defer ed.deinit();
+    _ = @import("../syntax/languages.zig").forPath("x.zig").?.highlights();
+    try ed.openPicker(.buffers, "");
+    settlePicker(&ed);
+    const p = ed.picker.?;
+    p.updatePreview();
+    try testing.expectEqual(null, p.preview.later);
+    try expectColored(&ed);
+}
+
+test "moving on before a preview is coloured: the new one gets its own colours" {
+    var ed = try testEditor("");
+    defer ed.deinit();
+    try ed.openFile("src/picker/sources.zig");
+    try ed.openFile("src/commands.zig");
+    try ed.openPicker(.buffers, "");
+    settlePicker(&ed);
+    const p = ed.picker.?;
+    p.updatePreview();
+    const first = p.preview.text.items.len;
+    p.move(1);
+    p.updatePreview();
+    try testing.expect(p.preview.text.items.len != first);
+    try settleColors(&ed);
+    try expectColored(&ed);
+    // Closing it while one is being coloured stops that.
+    p.move(-1);
+    p.updatePreview();
+    try testing.expect(p.preview.later != null);
+    try ed.feed("<Esc>");
+    try testing.expectEqual(null, ed.picker);
+}
+
 test "escape leaves the leader menu" {
     var ed = try testEditor("abc");
     defer ed.deinit();
@@ -514,6 +605,9 @@ test "the start screen's title carries the version from build.zig.zon" {
     const version = @import("../version.zig");
     try testing.expect(std.SemanticVersion.parse(version.number) != error.InvalidVersion);
     try testing.expect(std.mem.startsWith(u8, sources.title(.start), "zile " ++ version.number));
+    // A debug build says so: 0.13.0d.
+    try testing.expectEqualStrings(version.number ++ if (@import("builtin").mode == .debug) "d" else "", version.text);
+    try testing.expect(std.mem.startsWith(u8, sources.title(.start), "zile " ++ version.text));
 }
 
 /// One frame drawn into a terminal grid, so clicks land on what shows.

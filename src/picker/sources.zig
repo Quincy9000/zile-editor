@@ -124,6 +124,9 @@ pub const Preview = struct {
     styles: std.ArrayList(Syntax.Style) = .empty,
     /// The text is a diff: its `+` and `-` lines are coloured as such.
     diff: bool = false,
+    /// To be coloured in this language off the main thread (the picker's
+    /// `Colorer`), so the rows and the text don't wait for it.
+    later: ?*languages.Language = null,
 
     pub fn clear(p: *Preview) void {
         p.text.clearRetainingCapacity();
@@ -131,6 +134,7 @@ pub const Preview = struct {
         p.focus_line = 0;
         p.numbered = false;
         p.diff = false;
+        p.later = null;
     }
 
     /// Shows a diff (at most `max_diff` of it).
@@ -146,13 +150,18 @@ pub const Preview = struct {
     fn setCode(p: *Preview, gpa: std.mem.Allocator, text: []const u8, path: ?[]const u8) !void {
         try p.text.appendSlice(gpa, text);
         p.numbered = true;
-        // Big previews would take a noticeable moment to parse.
         if (text.len > max_highlight) return;
         const lang = languages.forPath(path orelse return) orelse return;
-        try Syntax.highlightText(gpa, lang, p.text.items, &p.styles);
+        // A small file in a grammar already loaded takes no time: coloured
+        // with the text, not a frame after it.
+        if (lang.loaded() and text.len <= max_highlight_now)
+            return Syntax.highlightText(gpa, lang, p.text.items, &p.styles);
+        p.later = lang;
     }
 
     const max_highlight = 256 * 1024;
+    /// About 2 ms in a release build.
+    const max_highlight_now = 8 * 1024;
 };
 
 pub fn title(kind: Kind) []const u8 {
@@ -2648,11 +2657,10 @@ pub fn onPath(io: Io, name: []const u8) bool {
 /// or re-querying the picker kills it. Returns false if it could not start.
 fn streamCommand(e: *Engine, argv: []const []const u8, sep: u8, ctx: anytype, comptime onRecord: anytype) !bool {
     var child = std.process.spawn(e.io, .{ .argv = argv, .cwd = .{ .path = e.root }, .stdin = .ignore, .stdout = .pipe, .stderr = .ignore }) catch return false;
-    e.child_pid.store(child.id.?, .release);
-    defer {
-        e.child_pid.store(0, .release);
-        child.kill(e.io);
-    }
+    defer child.kill(e.io);
+    // Typed on already: stop before reading a single record.
+    try e.setChild(child.id.?);
+    defer e.clearChild();
     const out = child.stdout.?;
     var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(e.gpa);
@@ -2672,6 +2680,37 @@ fn streamCommand(e: *Engine, argv: []const []const u8, sep: u8, ctx: anytype, co
         buf.replaceRangeAssumeCapacity(0, start, &.{});
     }
     return true;
+}
+
+test "a picker closed as its command starts kills the command, not waits for it" {
+    // Typing on in the explorer replaces its home search per key, often
+    // while the old search is still starting `fd`: it must stop at once.
+    const testing = std.testing;
+    const T = struct {
+        var running: std.atomic.Value(bool) = .init(false);
+        fn produce(e: *Engine) anyerror!void {
+            // Start the command only once the picker is closing.
+            running.store(true, .release);
+            while (!stopping(e)) std.Thread.yield() catch {};
+            _ = try streamCommand(e, &.{ "sleep", "3" }, '\n', {}, record);
+        }
+        fn stopping(e: *Engine) bool {
+            e.mutex.lockUncancelable(e.io);
+            defer e.mutex.unlock(e.io);
+            return e.stop;
+        }
+        fn record(_: void, _: *Engine, _: []const u8) !bool {
+            return true;
+        }
+        fn wake() void {}
+    };
+    const e = try Engine.create(testing.allocator, testing.io, T.wake);
+    try e.start(T.produce);
+    while (!T.running.load(.acquire)) std.Thread.yield() catch {};
+    const start = Io.Timestamp.now(testing.io, .awake);
+    e.destroy();
+    const took = start.durationTo(Io.Timestamp.now(testing.io, .awake));
+    try testing.expect(took.toNanoseconds() < std.time.ns_per_s);
 }
 
 test "fuzzy regex for rg" {

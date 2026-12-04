@@ -4,6 +4,7 @@ comptime {
     _ = @import("input/keys.zig");
     _ = @import("input/keymap.zig");
     _ = @import("core/Text.zig");
+    _ = @import("core/text_change.zig");
     _ = @import("core/motions.zig");
     _ = @import("core/Buffer.zig");
     _ = @import("core/Folds.zig");
