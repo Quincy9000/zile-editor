@@ -74,7 +74,72 @@ pub fn clearWorkspaceSymbols(ed: *Editor) void {
     ed.workspace_symbols.clearRetainingCapacity();
 }
 
-pub fn addWorkspaceSymbol(ed: *Editor, name: []const u8, kind: []const u8, path: []const u8, line: usize, col: usize) !void {
+pub fn clearWorkspaceFiles(ed: *Editor) void {
+    for (ed.workspace_files.items) |f| {
+        for (f.symbols) |s| ed.gpa.free(s.name);
+        ed.gpa.free(f.symbols);
+        ed.gpa.free(f.path);
+    }
+    ed.workspace_files.clearRetainingCapacity();
+}
+
+fn workspaceFile(ed: *Editor, path: []const u8) ?*Editor.WorkspaceFile {
+    for (ed.workspace_files.items) |*f| if (std.mem.eql(u8, f.path, path)) return f;
+    return null;
+}
+
+/// The name the file's own symbol list has for what starts at `line:col`
+/// (`System.init`), if it is known.
+fn qualifiedName(ed: *Editor, path: []const u8, line: usize, col: usize) ?[]const u8 {
+    const f = workspaceFile(ed, path) orelse return null;
+    for (f.symbols) |s| if (s.line == line and s.col == col) return s.name;
+    return null;
+}
+
+/// Whether the symbol tree of `path` should be asked for: the first time a
+/// project symbol is found in it.
+pub fn wantWorkspaceFile(ed: *Editor, path: []const u8) !bool {
+    if (workspaceFile(ed, path) != null) return false;
+    const p = try ed.gpa.dupe(u8, path);
+    errdefer ed.gpa.free(p);
+    try ed.workspace_files.append(ed.gpa, .{ .path = p });
+    return true;
+}
+
+/// The server's symbol tree for `path` arrived (`symbols`' names are now
+/// the editor's): the project symbols found there take its names.
+pub fn workspaceFileArrived(ed: *Editor, path: []const u8, symbols: []@import("../syntax/objects.zig").Symbol) !void {
+    const f = workspaceFile(ed, path) orelse {
+        for (symbols) |s| ed.gpa.free(s.name);
+        ed.gpa.free(symbols);
+        return;
+    };
+    for (f.symbols) |s| ed.gpa.free(s.name);
+    ed.gpa.free(f.symbols);
+    f.symbols = symbols;
+    var renamed = false;
+    for (ed.workspace_symbols.items) |*w| {
+        if (!std.mem.eql(u8, w.path, path)) continue;
+        const q = qualifiedName(ed, path, w.line, w.col) orelse continue;
+        if (std.mem.eql(u8, q, w.name)) continue;
+        const n = try ed.gpa.dupe(u8, q);
+        ed.gpa.free(w.name);
+        w.name = n;
+        renamed = true;
+    }
+    if (renamed) try workspaceSymbolsArrived(ed);
+}
+
+/// What the server is asked for when `query` is typed: the name only
+/// (`system.init` → `init`). Servers match a symbol's own name, not its
+/// container's; the picker matches the whole query against the full names.
+pub fn workspaceQuery(query: []const u8) []const u8 {
+    const dot = std.mem.lastIndexOfScalar(u8, query, '.') orelse return query;
+    return query[dot + 1 ..];
+}
+
+pub fn addWorkspaceSymbol(ed: *Editor, bare: []const u8, kind: []const u8, path: []const u8, line: usize, col: usize) !void {
+    const name = qualifiedName(ed, path, line, col) orelse bare;
     const n = try ed.gpa.dupe(u8, name);
     errdefer ed.gpa.free(n);
     const p = try ed.gpa.dupe(u8, path);
@@ -86,6 +151,8 @@ pub fn addWorkspaceSymbol(ed: *Editor, name: []const u8, kind: []const u8, path:
 pub fn showWorkspaceSymbols(ed: *Editor) !void {
     const l = lsp_ops.languageServer(ed) orelse return;
     clearWorkspaceSymbols(ed);
+    // (The files may have changed since it was last open.)
+    clearWorkspaceFiles(ed);
     try ed.openPicker(.workspace_symbols, "");
     try l.requestWorkspaceSymbols("");
 }

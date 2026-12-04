@@ -14,6 +14,8 @@ pub const Row = struct {
     keys_len: usize = 0,
     label: []const u8,
     group: bool,
+    /// The row's (first) key, for a click on it.
+    ev: ?keys.KeyEvent = null,
 
     pub fn keyText(r: *const Row) []const u8 {
         return r.keys_buf[0..r.keys_len];
@@ -70,7 +72,8 @@ const find_hints = [_]Hint{
 fn hintRows(hints: []const Hint, out: []Row) []Row {
     const n = @min(hints.len, out.len);
     for (hints[0..n], out[0..n]) |h, *r| {
-        r.* = .{ .label = h[1], .group = false };
+        const first = std.unicode.utf8Decode(h[0][0 .. std.unicode.utf8ByteSequenceLength(h[0][0]) catch 1]) catch h[0][0];
+        r.* = .{ .label = h[1], .group = false, .ev = keys.KeyEvent.char(first) };
         @memcpy(r.keys_buf[0..h[0].len], h[0]);
         r.keys_len = h[0].len;
     }
@@ -108,7 +111,7 @@ pub fn rows(ed: *const Editor, out: []Row) []Row {
             continue :outer;
         };
         if (n == out.len) break;
-        out[n] = .{ .label = label, .group = group };
+        out[n] = .{ .label = label, .group = group, .ev = c.key };
         @memcpy(out[n].keys_buf[0..key.len], key);
         out[n].keys_len = key.len;
         n += 1;

@@ -397,6 +397,42 @@ test "pickers: the list of pickers opens one; code actions and project symbols l
     try testing.expectEqual(10, ed.cursorLine());
 }
 
+test "project symbols are named as the file's own list names them: system.init finds System.init" {
+    const gpa = testing.allocator;
+    var ed = try testEditor("");
+    defer ed.deinit();
+    // The server is asked for the name only; the picker matches the rest.
+    try testing.expectEqualStrings("init", lsp_actions.workspaceQuery("system.init"));
+    try testing.expectEqualStrings("init", lsp_actions.workspaceQuery("init"));
+
+    try ed.openPicker(.workspace_symbols, "");
+    // zls answers bare names: the file's tree is asked for, once.
+    try testing.expect(try lsp_actions.wantWorkspaceFile(&ed, "ecs.zig"));
+    try testing.expect(!try lsp_actions.wantWorkspaceFile(&ed, "ecs.zig"));
+    try lsp_actions.addWorkspaceSymbol(&ed, "init", "fn", "ecs.zig", 41, 11);
+    try lsp_actions.addWorkspaceSymbol(&ed, "init", "fn", "ecs.zig", 145, 11);
+    try lsp_actions.workspaceSymbolsArrived(&ed);
+    settlePicker(&ed);
+    try testing.expectEqualStrings("init", ed.picker.?.itemAt(0).?.text);
+    // Its tree arrives: the rows take its names.
+    const Symbol = @import("../syntax/objects.zig").Symbol;
+    const tree = try gpa.alloc(Symbol, 2);
+    tree[0] = .{ .name = try gpa.dupe(u8, "System.init"), .kind = "fn", .line = 41, .col = 11 };
+    tree[1] = .{ .name = try gpa.dupe(u8, "World.init"), .kind = "fn", .line = 145, .col = 11 };
+    try lsp_actions.workspaceFileArrived(&ed, "ecs.zig", tree);
+    settlePicker(&ed);
+    try testing.expectEqual(2, ed.picker.?.rowCount());
+    try ed.feed("system.init");
+    settlePicker(&ed);
+    try testing.expectEqual(1, ed.picker.?.rowCount());
+    try testing.expectEqualStrings("System.init", ed.picker.?.itemAt(0).?.text);
+    // A newer answer for the same file is named from what is known.
+    lsp_actions.clearWorkspaceSymbols(&ed);
+    try lsp_actions.addWorkspaceSymbol(&ed, "init", "fn", "ecs.zig", 145, 11);
+    try testing.expectEqualStrings("World.init", ed.workspace_symbols.items[0].name);
+    try ed.feed("<Esc><Esc>");
+}
+
 test "pickers that jump to a line centre it" {
     var lines: std.ArrayList(u8) = .empty;
     defer lines.deinit(testing.allocator);
@@ -478,4 +514,121 @@ test "the start screen's title carries the version from build.zig.zon" {
     const version = @import("../version.zig");
     try testing.expect(std.SemanticVersion.parse(version.number) != error.InvalidVersion);
     try testing.expect(std.mem.startsWith(u8, sources.title(.start), "zile " ++ version.number));
+}
+
+/// One frame drawn into a terminal grid, so clicks land on what shows.
+const Frame = struct {
+    grid: @import("../tui/Grid.zig") = .{},
+
+    fn draw(f: *Frame, ed: *Editor) !void {
+        const render = @import("../ui/render.zig");
+        const Grid = @import("../tui/Grid.zig");
+        const gfx = @import("../ui/gfx.zig");
+        try f.grid.resize(testing.allocator, 100, 40);
+        gfx.grid = &f.grid;
+        defer gfx.grid = null;
+        var font = @import("../ui/Font.zig").cells();
+        const theme = @import("../ui/Theme.zig").get(ed.theme_index);
+        render.draw(ed, &font, theme, render.prepare(ed, &font, @intFromFloat(100 * Grid.cell_w), @intFromFloat(40 * Grid.cell_h)));
+    }
+
+    fn deinit(f: *Frame) void {
+        f.grid.deinit(testing.allocator);
+    }
+};
+
+test "mouse: a picker's row is selected by a click, opened by two; a menu's runs on one; outside closes" {
+    const hits = @import("../ui/hits.zig");
+    const mouse_ops = @import("../editor/mouse_ops.zig");
+    var ed = try testEditor("x");
+    defer ed.deinit();
+    var frame: Frame = .{};
+    defer frame.deinit();
+    // The command picker: one click selects row 2, two run it.
+    try ed.feed("<Space>fc");
+    settlePicker(&ed);
+    try frame.draw(&ed);
+    const at = hits.find(.{ .picker_row = 2 }).?;
+    try testing.expectEqual(.taken, std.meta.activeTag(mouse_ops.press(&ed, at[0], at[1], 1)));
+    try testing.expectEqual(2, ed.picker.?.selected);
+    // Outside the picker: it goes away.
+    try frame.draw(&ed);
+    try testing.expect(hits.at(1, 1) == null);
+    _ = mouse_ops.press(&ed, 1, 1, 1);
+    try testing.expectEqual(null, ed.picker);
+    // The leader menu: a row runs on one click (SPC q's row: the quit menu).
+    try ed.feed("<Space>");
+    settlePicker(&ed);
+    try frame.draw(&ed);
+    const p = ed.picker.?;
+    var quit_row: ?usize = null;
+    for (0..p.rowCount()) |i| if (p.itemAt(i)) |it| {
+        if (std.mem.indexOf(u8, it.text, "Quit") != null) quit_row = i;
+    };
+    const q = hits.find(.{ .picker_row = quit_row.? }) orelse return error.RowNotDrawn;
+    _ = mouse_ops.press(&ed, q[0], q[1], 1);
+    try testing.expectEqual(.leader_close, ed.picker.?.kind);
+    // A key of the bar at the bottom: as if typed (Esc closes).
+    try frame.draw(&ed);
+    const esc = hits.findKeys("<Esc>") orelse return error.KeyNotDrawn;
+    _ = mouse_ops.press(&ed, esc[0], esc[1], 1);
+    if (ed.picker != null) {
+        try frame.draw(&ed);
+        const esc2 = hits.findKeys("<Esc>").?;
+        _ = mouse_ops.press(&ed, esc2[0], esc2[1], 1);
+    }
+    try testing.expectEqual(null, ed.picker);
+}
+
+test "mouse: a click on a key hint types it; a click on the code puts a half typed combo away" {
+    const hits = @import("../ui/hits.zig");
+    const mouse_ops = @import("../editor/mouse_ops.zig");
+    const key_hints = @import("../editor/key_hints.zig");
+    var ed = try testEditor("one two three\n");
+    defer ed.deinit();
+    var frame: Frame = .{};
+    defer frame.deinit();
+    try ed.feed("d");
+    if (!key_hints.shown(&ed)) return error.SkipZigTest;
+    try frame.draw(&ed);
+    const w = hits.find(.{ .keys = .one(.char('w')) }) orelse return error.HintNotDrawn;
+    _ = mouse_ops.press(&ed, w[0], w[1], 1);
+    try expectText(&ed, "two three\n");
+}
+
+test "mouse: the wheel goes through the SQL results, a picker's rows, and scrolls its preview" {
+    const hits = @import("../ui/hits.zig");
+    const picker_ops = @import("../editor/picker_ops.zig");
+    var ed = try testEditor("x");
+    defer ed.deinit();
+    var frame: Frame = .{};
+    defer frame.deinit();
+    // The SQL results: down three rows a notch, anywhere while they are open.
+    const row = [_][]const u8{"v"};
+    const rows: [20][]const []const u8 = @splat(&row);
+    const columns = [_][]const u8{"name"};
+    ed.grid = try @import("../ResultGrid.zig").init(ed.gpa, &columns, &rows);
+    try frame.draw(&ed);
+    const g = hits.findScroll(.grid).?;
+    try testing.expect(picker_ops.wheel(&ed, g[0], g[1], 3));
+    try testing.expectEqual(3, ed.grid.?.row);
+    try testing.expect(picker_ops.wheel(&ed, 1, 1, -3)); // (outside it, too)
+    try testing.expectEqual(0, ed.grid.?.row);
+    try testing.expect(picker_ops.wheel(&ed, 1, 1, -3)); // (not above the first)
+    try testing.expectEqual(0, ed.grid.?.row);
+    @import("../editor/sql_ops.zig").closeGrid(&ed);
+    // A picker's rows: down one a notch.
+    try ed.feed("<Space>fc");
+    settlePicker(&ed);
+    try frame.draw(&ed);
+    const l = hits.find(.{ .picker_row = 0 }).?;
+    try testing.expect(picker_ops.wheel(&ed, l[0], l[1], 3));
+    try testing.expectEqual(1, ed.picker.?.selected);
+    // Its preview, when it shows one: scrolled, the row stays.
+    if (hits.findScroll(.picker_preview)) |pv| {
+        try testing.expectEqual(.picker_preview, hits.scrollAt(pv[0], pv[1]).?);
+        try testing.expect(picker_ops.wheel(&ed, pv[0], pv[1], 3));
+        try testing.expectEqual(1, ed.picker.?.selected);
+    }
+    try ed.feed("<Esc><Esc>");
 }

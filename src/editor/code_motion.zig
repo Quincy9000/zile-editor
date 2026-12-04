@@ -214,6 +214,22 @@ pub fn exitVisual(ed: *Editor) void {
 }
 
 /// The visual selection as an operator range (inclusive of the cursor char).
+/// The selection is drawn: visual mode, a picker or menu opened from it
+/// (`SPC`, a search), or a box opened on it (`SPC a i`).
+pub fn selectionShown(ed: *const Editor) bool {
+    if (ed.held_visual) |h| if (h.window == ed.window) return true;
+    if (ed.picker != null) if (ed.picker_visual) |v| if (v.window == ed.window) return true;
+    return ed.mode == .visual;
+}
+
+/// A box is opening on the selection: it stays, drawn while the box is
+/// open and selected again when it closes (`run_popup.closeCommandEditor`).
+pub fn holdVisual(ed: *Editor) void {
+    if (ed.mode != .visual) return;
+    ed.held_visual = .{ .window = ed.window, .line = ed.visual_line };
+    ed.mode = .normal;
+}
+
 pub fn visualRange(ed: *Editor) operators.Range {
     return selectionRange(ed, ed.view.anchor, ed.view.cursor);
 }

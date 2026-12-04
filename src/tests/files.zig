@@ -43,6 +43,40 @@ test "files: SPC SPC lists the project's folder; typing finds files below it; sr
     try testing.expect(std.mem.endsWith(u8, ed.buffer.path.?, "src/Editor.zig"));
 }
 
+test "files: in a folder that is in no project, typing finds files five folders down, not six" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    // Not under this repository (that would make it a project).
+    const dir = try std.fmt.allocPrint(gpa, "/tmp/zile-test-down-{d}", .{Io.Timestamp.now(io, .real).nanoseconds});
+    defer gpa.free(dir);
+    defer Io.Dir.cwd().deleteTree(io, dir) catch {};
+    var root = try Io.Dir.cwd().createDirPathOpen(io, dir, .{});
+    defer root.close(io);
+    try root.createDirPath(io, "a/b/c/d/e/f");
+    try root.writeFile(io, .{ .sub_path = "a/near-wanted.txt", .data = "" });
+    try root.writeFile(io, .{ .sub_path = "a/b/c/d/e/deep-wanted.txt", .data = "" });
+    try root.writeFile(io, .{ .sub_path = "a/b/c/d/e/f/too-deep-wanted.txt", .data = "" });
+    var ed = try testEditor("");
+    defer ed.deinit();
+    try ed.feed("<Space><Space>");
+    var typed: [Io.Dir.max_path_bytes + 16]u8 = undefined;
+    try ed.feed(try std.fmt.bufPrint(&typed, "<C-u>{s}/", .{dir}));
+    try testing.expectEqualStrings(dir, ed.browse_dir.items);
+    try ed.feed("wanted");
+    settlePicker(&ed);
+    const p = ed.picker.?;
+    var found: [3]bool = @splat(false);
+    for (0..p.rowCount()) |i| {
+        const text = (p.itemAt(i) orelse continue).text;
+        if (std.mem.eql(u8, text, "a/near-wanted.txt")) found[0] = true;
+        if (std.mem.eql(u8, text, "a/b/c/d/e/deep-wanted.txt")) found[1] = true;
+        if (std.mem.indexOf(u8, text, "too-deep") != null) found[2] = true;
+    }
+    try testing.expect(found[0]);
+    try testing.expect(found[1]);
+    try testing.expect(!found[2]);
+}
+
 test "buffers: open, switch back via picker, kill" {
     var ed = try testEditor("");
     defer ed.deinit();
@@ -627,7 +661,10 @@ test "buffer picker: x closes the selected buffer in place; pickers take a visua
     try ed.feed("<cmd:new_buffer>ihello @import<Esc>0viw<Space><Space>");
     try testing.expectEqual(.browse, ed.picker.?.kind);
     try testing.expectEqualStrings("hello", ed.picker.?.query.items());
-    try ed.feed("<Esc><Esc>wviW<Space>/");
+    // Closed, the picker gives the selection back; Esc drops it.
+    try ed.feed("<Esc><Esc>");
+    try testing.expectEqual(.visual, ed.mode);
+    try ed.feed("<Esc>wviW<Space>/");
     try testing.expectEqual(.grep, ed.picker.?.kind); // not the symbols picker
     try testing.expectEqualStrings(" @import", ed.picker.?.query.items());
     try ed.feed("<Esc><Esc>");

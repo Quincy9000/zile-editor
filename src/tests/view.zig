@@ -9,6 +9,7 @@ const smooth_scrolling = @import("../editor/smooth_scrolling.zig");
 const row_model = @import("../editor/row_model.zig");
 const folding = @import("../editor/folding.zig");
 const code_motion = @import("../editor/code_motion.zig");
+const commands = @import("../commands.zig");
 const Editor = @import("../Editor.zig");
 const Mode = Editor.Mode;
 const Seg = Editor.Seg;
@@ -341,6 +342,47 @@ test "TUI: the command editor and the terminal popup are framed with box lines o
         try testing.expectEqual(4, corners);
         if (which == 0) try ed.feed("<Esc><Esc>") else try ed.feed("<cmd:terminal_toggle>");
     };
+}
+
+test "SPC in visual mode, then Esc: the selection is still there" {
+    var ed = try testEditor("say hello world\n");
+    defer ed.deinit();
+    try ed.feed("wviw<Space>");
+    try testing.expect(ed.picker != null);
+    // Still drawn while the menu is up.
+    try testing.expect(code_motion.selectionShown(&ed));
+    try ed.feed("<Esc>");
+    if (ed.picker != null) try ed.feed("<Esc>");
+    try testing.expect(ed.picker == null);
+    try testing.expectEqual(Mode.visual, ed.mode);
+    try ed.feed("gs(");
+    try expectText(&ed, "say (hello) world\n");
+
+    // A picker searching for the selection keeps it too: drawn while it is
+    // open, selected again after Esc.
+    try ed.feed("<Esc>0wviw");
+    try ed.runCommand(commands.find("search_buffer").?);
+    try testing.expect(ed.picker != null);
+    try testing.expect(code_motion.selectionShown(&ed));
+    try ed.feed("<Esc>");
+    if (ed.picker != null) try ed.feed("<Esc>");
+    try testing.expect(ed.picker == null);
+    try testing.expectEqual(Mode.visual, ed.mode);
+    // A picker that sets something (a theme, the permission mode) and leaves
+    // the cursor where it was: picking a row gives the selection back too.
+    try ed.runCommand(commands.find("pick_theme").?);
+    try testing.expect(ed.picker != null);
+    support.settlePicker(&ed);
+    try ed.feed("<CR>");
+    try testing.expect(ed.picker == null);
+    try testing.expectEqual(Mode.visual, ed.mode);
+    // One that jumps elsewhere lets it go.
+    try ed.feed("<Esc>0viw");
+    try ed.runCommand(commands.find("search_buffer").?);
+    support.settlePicker(&ed);
+    try ed.feed("world<CR>");
+    try testing.expect(ed.picker == null);
+    try testing.expectEqual(Mode.normal, ed.mode);
 }
 
 test "key hints: a surround waiting for its pair lists the pair keys" {

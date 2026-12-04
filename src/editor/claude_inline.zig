@@ -122,7 +122,7 @@ pub fn prompt(ed: *Editor) !void {
         .{ t.lineOf(@min(ed.view.anchor, ed.view.cursor)), t.lineOf(@max(ed.view.anchor, ed.view.cursor)) }
     else
         .{ ed.cursorLine(), ed.cursorLine() };
-    if (ed.mode == .visual) code_motion.exitVisual(ed);
+    code_motion.holdVisual(ed);
     s.target = ed.buffer;
     s.version = ed.buffer.edit_version;
     try run_popup.editCommand(ed, "", .claude_inline, null);

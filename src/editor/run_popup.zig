@@ -360,9 +360,19 @@ pub fn closeCommandEditor(ed: *Editor) void {
     ed.cursors.clearRetainingCapacity();
     const back = ed.cmd_return.?;
     window_ops.focusWindow(ed, back);
-    inlay.forgetJumps(ed, w.buffer);
-    w.buffer.deinit(ed.gpa);
-    ed.gpa.destroy(w.buffer);
+    if (ed.held_visual) |h| {
+        ed.held_visual = null;
+        if (h.window == back) {
+            ed.mode = .visual;
+            ed.visual_line = h.line;
+        }
+    }
+    // Its own text only: never a buffer of the list that ended up in it.
+    if (@import("formatting.zig").listIndex(ed, w.buffer) == null) {
+        inlay.forgetJumps(ed, w.buffer);
+        w.buffer.deinit(ed.gpa);
+        ed.gpa.destroy(w.buffer);
+    }
     ed.gpa.destroy(w);
     ed.cmd_float = null;
     ed.cmd_return = null;
@@ -653,7 +663,7 @@ pub fn runSql(ed: *Editor, whole: bool) !void {
     const folder = try after_typing.fileFolder(ed);
     defer ed.gpa.free(folder);
     const found = sql.findUrl(ed.gpa, ed.io, folder, ed.cwd) orelse
-        return ed.setMessage(.err, "no database: set DATABASE_URL (environment, or a .env above the file)", .{});
+        return ed.setMessage(.err, "no database: set ZILE_DATABASE_URL (environment, or a .env above the file)", .{});
     defer ed.gpa.free(found.url);
     defer ed.gpa.free(found.from);
     const shown = try sql.redact(ed.gpa, found.url);

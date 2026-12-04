@@ -3,6 +3,7 @@
 
 const rl = @import("raylib");
 const Grid = @import("../tui/Grid.zig");
+const hits = @import("hits.zig");
 
 pub const Color = rl.Color;
 pub const CursorShape = Grid.CursorShape;
@@ -74,12 +75,14 @@ pub fn endClip() void {
 
 /// Draws relative to (x, y) until `popOffset` (a window's origin).
 pub fn pushOffset(x: f32, y: f32) void {
+    hits.pushOffset(x, y);
     if (grid) |g| return g.pushOffset(x, y);
     rlPushMatrix();
     rlTranslatef(x, y, 0);
 }
 
 pub fn popOffset() void {
+    hits.popOffset();
     if (grid) |g| return g.popOffset();
     rlPopMatrix();
 }

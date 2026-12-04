@@ -185,6 +185,8 @@ err_len: usize = 0,
 /// Tells `errLoop` to stop reading (a process the CLI started may keep
 /// its stderr open after it has gone).
 err_stop: std.atomic.Value(bool) = .init(false),
+/// Zile is closing: `readLoop` stops reading (`letGo`).
+leaving: std.atomic.Value(bool) = .init(false),
 mutex: Io.Mutex = .init,
 /// Lines from the CLI (owned), guarded by `mutex`.
 inbox: std.ArrayList([]u8) = .empty,
@@ -255,7 +257,7 @@ pub fn create(gpa: Allocator, io: Io, root: []const u8, wake: *const fn () void)
 }
 
 pub fn destroy(c: *Chat) void {
-    c.stopProcess();
+    c.letGo();
     for (c.entries.items) |*e| c.freeEntry(e);
     c.entries.deinit(c.gpa);
     c.clearAsks();
@@ -359,6 +361,26 @@ fn stopProcess(c: *Chat) void {
     for (c.inbox.items) |m| c.gpa.free(m);
     c.inbox.clearAndFree(c.gpa);
     c.closed = false;
+}
+
+/// Zile is closing: `claude -p` is killed outright, nothing waited for
+/// but the readers (they look at `leaving` every 100 ms, for a process it
+/// started that keeps its output open) and its reaping.
+fn letGo(c: *Chat) void {
+    const ch = if (c.child) |*ch| ch else return;
+    if (ch.id) |pid| std.posix.kill(pid, .KILL) catch {};
+    if (ch.stdin) |f| f.close(c.io);
+    ch.stdin = null;
+    c.leaving.store(true, .release);
+    c.err_stop.store(true, .release);
+    if (c.reader) |t| t.join();
+    if (c.err_reader) |t| t.join();
+    ch.kill(c.io);
+    c.child = null;
+    c.reader = null;
+    c.err_reader = null;
+    for (c.inbox.items) |m| c.gpa.free(m);
+    c.inbox.clearAndFree(c.gpa);
 }
 
 /// A conversation of before, as the CLI keeps it.
@@ -469,9 +491,7 @@ pub fn listSessions(c: *Chat) void {
 /// Goes back to a conversation of before: its rows are shown again (from
 /// its file) and the next message carries on with it.
 pub fn resumeSession(c: *Chat, id: []const u8, path: []const u8) !void {
-    c.reset();
-    for (c.entries.items) |*e| c.freeEntry(e);
-    c.entries.clearRetainingCapacity();
+    c.startEmpty();
     c.session = try c.gpa.dupe(u8, id);
     const text = Io.Dir.cwd().readFileAlloc(c.io, path, c.gpa, .limited(64 << 20)) catch return;
     defer c.gpa.free(text);
@@ -513,8 +533,16 @@ fn replay(c: *Chat, line: []const u8) !void {
 
 /// A new conversation: the CLI is stopped, and the next message starts one
 /// that remembers nothing.
+/// A new conversation on an empty page: the CLI stopped, the rows of the
+/// one before gone.
+pub fn startEmpty(c: *Chat) void {
+    c.reset();
+    for (c.entries.items) |*e| c.freeEntry(e);
+    c.entries.clearRetainingCapacity();
+    c.version += 1;
+}
+
 pub fn reset(c: *Chat) void {
-    if (c.entries.items.len > 0) _ = c.add(.note, "a new conversation", "", "") catch {};
     c.stopProcess();
     c.clearAsks();
     if (c.session) |s| c.gpa.free(s);
@@ -552,7 +580,7 @@ pub fn shellCommand(a: Allocator, b: Backend) ![]u8 {
 pub fn setBackend(c: *Chat, b: Backend) bool {
     if (c.backend == b) return false;
     c.backend = b;
-    c.reset();
+    c.startEmpty();
     var buf: [64]u8 = undefined;
     _ = c.add(.note, std.fmt.bufPrint(&buf, "{s} answers from here on", .{b.title()}) catch "", "", "") catch {};
     return true;
@@ -841,7 +869,9 @@ fn readLoop(c: *Chat) void {
     var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(c.gpa);
     var chunk: [64 * 1024]u8 = undefined;
-    while (true) {
+    while (!c.leaving.load(.acquire)) {
+        var fds = [_]std.posix.pollfd{.{ .fd = stdout.handle, .events = std.posix.POLL.IN, .revents = 0 }};
+        if ((std.posix.poll(&fds, 100) catch return) == 0) continue;
         const n = stdout.readStreaming(c.io, &.{&chunk}) catch return;
         buf.appendSlice(c.gpa, chunk[0..n]) catch return;
         var from: usize = 0;
@@ -1306,6 +1336,20 @@ pub fn stateText(c: *const Chat) []const u8 {
 }
 
 fn noWake() void {}
+
+test "closing zile doesn't wait for the CLI to end" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    const c = try create(gpa, io, ".", noWake);
+    // One slow to go: it ignores TERM and keeps its output open.
+    c.child = try std.process.spawn(io, .{ .argv = &.{ "sh", "-c", "trap '' TERM; exec sleep 2" }, .stdin = .pipe, .stdout = .pipe, .stderr = .pipe });
+    c.reader = try std.Thread.spawn(.{}, readLoop, .{c});
+    c.err_reader = try std.Thread.spawn(.{}, errLoop, .{c});
+    const t0 = Io.Timestamp.now(io, .awake);
+    c.destroy();
+    const took = t0.durationTo(Io.Timestamp.now(io, .awake));
+    try std.testing.expect(took.toMilliseconds() < 500);
+}
 
 test "the conversation as markdown: text as it is written, tools, what they gave back" {
     const gpa = std.testing.allocator;

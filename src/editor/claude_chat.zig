@@ -67,17 +67,43 @@ pub const Panel = struct {
 const ask_toast: u64 = 0x636c617564_61736b;
 
 fn chat(ed: *Editor) !*Chat {
+    return chatOpen(ed, true);
+}
+
+/// The conversation, started if need be: carrying on with the project's
+/// last one when there is one (`continue_last`), else a new one.
+fn chatOpen(ed: *Editor, continue_last: bool) !*Chat {
     if (ed.chat == null) {
         ed.chat = try Chat.create(ed.gpa, ed.io, project_ops.projectRoot(ed), ed.wake_fn);
         ed.chat.?.environ = ed.environ;
         ed.chat.?.backend = ed.options.chat_backend;
         // (The tests never start a real CLI.)
         if (@import("builtin").is_test) ed.chat.?.offline = true;
+        // The model, effort and permission mode picked last time.
+        const c = ed.chat.?;
+        if (ed.options.chat_model.len > 0) c.want_model = try ed.gpa.dupe(u8, ed.options.chat_model);
+        if (ed.options.chat_effort.len > 0) c.want_effort = try ed.gpa.dupe(u8, ed.options.chat_effort);
+        if (ed.options.chat_mode.len > 0) c.want_mode = try ed.gpa.dupe(u8, ed.options.chat_mode);
+        if (continue_last and (!ed.chat.?.offline or continue_last_in_tests)) continueLast(ed, ed.chat.?);
     }
     const c = ed.chat.?;
     // config.zon changed who answers (saved from zile, or `SPC a d`).
     _ = c.setBackend(ed.options.chat_backend);
     return c;
+}
+
+/// Tests that look at carrying on (the others never read a real folder).
+pub var continue_last_in_tests = false;
+
+/// The first time the conversation is wanted: the project's latest one of
+/// before, if there is one, is carried on (`SPC a c` starts a new one).
+fn continueLast(ed: *Editor, c: *Chat) void {
+    c.listSessions();
+    if (c.listed.len == 0) return;
+    const last = c.listed[0];
+    c.resumeSession(last.id, last.path) catch return;
+    ed.chat_panel.follow = true;
+    ed.setMessage(.info, "carrying on: \"{s}\" (SPC a c: a new one, SPC a r: another)", .{last.first});
 }
 
 /// Who answers in the conversation, by name: for what is said about it.
@@ -420,6 +446,19 @@ pub fn menu(ed: *Editor, which: Menu) !void {
     }, "");
 }
 
+/// A pick in the conversation (model, effort, mode) is kept in config.zon
+/// as `name`, like `SPC a d`'s: the next zile starts with it too.
+fn remember(ed: *Editor, name: []const u8, value: []const u8, what: []const u8) void {
+    const quoted = std.json.Stringify.valueAlloc(ed.gpa, value, .{}) catch "";
+    defer if (quoted.len > 0) ed.gpa.free(quoted);
+    if (settings.store(ed, name, quoted)) |_| {
+        ed.setMessage(.info, "{s} from now on, kept in config.zon", .{what});
+    } else |err| switch (err) {
+        error.ConfigHasAMistake => ed.setMessage(.err, "{s} until zile closes: config.zon has a mistake in it (SPC o)", .{what}),
+        else => ed.setMessage(.err, "{s} until zile closes: config.zon couldn't be written ({s})", .{ what, @errorName(err) }),
+    }
+}
+
 /// A row of one of those pickers was taken.
 pub fn menuPick(ed: *Editor, which: Menu, row: usize) !void {
     const c = ed.chat orelse return;
@@ -434,18 +473,23 @@ pub fn menuPick(ed: *Editor, which: Menu, row: usize) !void {
             if (row >= c.models.len) return;
             const m = c.models[row];
             try c.setModel(m.name);
-            ed.setMessage(.info, "{s} answers with {s} from now on", .{ who(ed), if (m.title.len > 0) m.title else m.name });
+            var buf: [128]u8 = undefined;
+            const what = std.fmt.bufPrint(&buf, "{s} answers with {s}", .{ who(ed), if (m.title.len > 0) m.title else m.name }) catch "the model changed";
+            remember(ed, "chatmodel", m.name, what);
         },
         .modes => {
             if (row >= c.modes.len) return;
-            try c.setMode(c.modes[row]);
-            ed.setMessage(.info, "the permission mode is {s} from now on", .{c.modes[row]});
+            const m = c.modes[row];
+            try c.setMode(m);
+            var buf: [128]u8 = undefined;
+            remember(ed, "chatmode", m, std.fmt.bufPrint(&buf, "the permission mode is {s}", .{m}) catch "the mode changed");
         },
         .efforts => {
             const levels = c.efforts();
             if (row >= levels.len) return;
             try c.setEffort(levels[row]);
-            ed.setMessage(.info, "the effort is {s} from now on", .{levels[row]});
+            var buf: [128]u8 = undefined;
+            remember(ed, "chateffort", levels[row], std.fmt.bufPrint(&buf, "the effort is {s}", .{levels[row]}) catch "the effort changed");
         },
         // Only to look at.
         .usage => {},
@@ -515,9 +559,14 @@ pub fn stop(ed: *Editor) void {
 
 /// `SPC a c`: a new conversation (the old one's rows stay, above a note).
 pub fn startOver(ed: *Editor) !void {
-    const c = try chat(ed);
-    c.reset();
-    try show(ed, false);
+    const c = try chatOpen(ed, false);
+    // An empty page, and the keys go to it (as SPC a a, SPC a r).
+    c.startEmpty();
+    ed.chat_panel.sel = 0;
+    ed.chat_panel.top = 0;
+    ed.chat_panel.scroll = 0;
+    ed.chat_panel.follow = true;
+    try show(ed, true);
     tick(ed);
     ed.setMessage(.info, "a new conversation with {s}", .{who(ed)});
 }
@@ -592,6 +641,20 @@ fn select(ed: *Editor, row: usize) void {
     // A row gone to is read from its top.
     p.tail = false;
     p.scroll = 0;
+}
+
+/// A click on row `row` of the list: into the panel, that row (two
+/// clicks: into its text, as Tab).
+pub fn clickRow(ed: *Editor, row: usize, clicks: u8) void {
+    ed.chat_panel.focus = true;
+    select(ed, row);
+    if (clicks >= 2) intoText(ed) catch {};
+}
+
+/// A click on the text side: into it (as Tab).
+pub fn clickText(ed: *Editor) void {
+    ed.chat_panel.focus = true;
+    intoText(ed) catch {};
 }
 
 fn scrollText(ed: *Editor, delta: isize) void {

@@ -62,6 +62,11 @@ pub const Settings = struct {
     deepseekmodel: ?[]const u8 = null,
     /// Who answers in the conversation: `.claude` or `.deepseek`.
     chatbackend: ?@import("../ai/Chat.zig").Backend = null,
+    /// The conversation's model, effort and permission mode (picking one
+    /// in zile writes it).
+    chatmodel: ?[]const u8 = null,
+    chateffort: ?[]const u8 = null,
+    chatmode: ?[]const u8 = null,
     highlightpatterns: ?bool = null,
     cursorword: ?bool = null,
     indentscope: ?bool = null,

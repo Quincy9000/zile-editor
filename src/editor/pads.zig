@@ -193,6 +193,20 @@ pub fn wheel(ed: *Editor, x: f32, y: f32, lines: isize) bool {
     return true;
 }
 
+/// A click on row `row` of the list: into the panel, that row (two
+/// clicks: into its text, as Tab).
+pub fn clickRow(ed: *Editor, row: usize, clicks: u8) void {
+    ed.pad_panel.focus = true;
+    select(ed, row);
+    if (clicks >= 2) intoText(ed) catch {};
+}
+
+/// A click on the text side: into it (as Tab).
+pub fn clickText(ed: *Editor) void {
+    ed.pad_panel.focus = true;
+    intoText(ed) catch {};
+}
+
 fn scrollText(ed: *Editor, delta: isize) void {
     const p = &ed.pad_panel;
     const last = p.lines -| p.page;

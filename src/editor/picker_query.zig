@@ -272,6 +272,21 @@ pub fn queryApply(ed: *Editor, op: u8, start: usize, end: usize) !void {
 pub fn restorePickerVisual(ed: *Editor) void {
     const v = ed.picker_visual orelse return;
     ed.picker_visual = null;
+    if (v.window != ed.window) return;
+    ed.mode = .visual;
+    ed.visual_line = v.line;
+}
+
+/// After a key: a picker opened from a selection closed (a row picked, a
+/// setting chosen) and left the cursor where it was: the selection is back.
+/// One that went somewhere else (a file, a match) lets it go.
+pub fn selectionAfterPicker(ed: *Editor) void {
+    if (ed.picker != null) return;
+    const v = ed.picker_visual orelse return;
+    ed.picker_visual = null;
+    if (ed.mode != .normal or ed.cmd_float != null) return;
+    if (ed.window != v.window or ed.buffer != v.buffer) return;
+    if (ed.view.cursor != v.cursor or ed.view.anchor != v.anchor) return;
     ed.mode = .visual;
     ed.visual_line = v.line;
 }

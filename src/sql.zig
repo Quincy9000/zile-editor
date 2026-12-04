@@ -2,7 +2,7 @@
 //! the selected lines, or the whole file from the command picker) against the project's database,
 //! the rows in the results picker (the whole file: in the run popup). As the nvim config's `sql.lua`:
 //!
-//! The database is the first of `$DATABASE_URL`, `DATABASE_URL` in the
+//! The database is the first of `$ZILE_DATABASE_URL`, `ZILE_DATABASE_URL` in the
 //! nearest `.env` above the file, then above the working folder.
 //!   postgres://... / postgresql://...   psql
 //!   sqlite:path, sqlite3:path, *.db / *.sqlite / *.sqlite3   sqlite3
@@ -51,15 +51,17 @@ fn trimStatement(s: []const u8) []const u8 {
     return t;
 }
 
-/// `DATABASE_URL` from `.env` text (`KEY=value` or `export KEY=value`,
+/// `ZILE_DATABASE_URL` from `.env` text (`KEY=value` or `export KEY=value`,
 /// quotes taken off).
+pub const url_var = "ZILE_DATABASE_URL";
+
 pub fn urlFromEnvFile(text: []const u8) ?[]const u8 {
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |raw| {
         var line = std.mem.trim(u8, raw, " \t\r");
         if (std.mem.startsWith(u8, line, "export ")) line = std.mem.trimStart(u8, line["export ".len..], " \t");
-        if (!std.mem.startsWith(u8, line, "DATABASE_URL")) continue;
-        const rest = std.mem.trimStart(u8, line["DATABASE_URL".len..], " \t");
+        if (!std.mem.startsWith(u8, line, url_var)) continue;
+        const rest = std.mem.trimStart(u8, line[url_var.len..], " \t");
         if (rest.len == 0 or rest[0] != '=') continue;
         var v = std.mem.trim(u8, rest[1..], " \t");
         if (v.len >= 2 and (v[0] == '"' or v[0] == '\'') and v[v.len - 1] == v[0]) v = v[1 .. v.len - 1];
@@ -72,11 +74,11 @@ pub fn urlFromEnvFile(text: []const u8) ?[]const u8 {
 /// came from (for the message).
 pub fn findUrl(gpa: Allocator, io: Io, folder: []const u8, cwd: []const u8) ?struct { url: []u8, from: []u8 } {
     // (Tests never reach a real database from the environment.)
-    if (!@import("builtin").is_test) if (std.c.getenv("DATABASE_URL")) |e| {
+    if (!@import("builtin").is_test) if (std.c.getenv(url_var)) |e| {
         const v = std.mem.span(e);
         if (v.len > 0) {
             const url = gpa.dupe(u8, v) catch return null;
-            return .{ .url = url, .from = gpa.dupe(u8, "$DATABASE_URL") catch {
+            return .{ .url = url, .from = gpa.dupe(u8, "$" ++ url_var) catch {
                 gpa.free(url);
                 return null;
             } };
@@ -790,8 +792,9 @@ test "the statement at the cursor" {
 }
 
 test "urls: .env, clients, quoting, redaction" {
-    try testing.expectEqualStrings("postgres://u:p@h/db", urlFromEnvFile("A=1\nexport DATABASE_URL=\"postgres://u:p@h/db\"\n").?);
-    try testing.expectEqual(null, urlFromEnvFile("DATABASE_URLX=1"));
+    try testing.expectEqualStrings("postgres://u:p@h/db", urlFromEnvFile("A=1\nexport ZILE_DATABASE_URL=\"postgres://u:p@h/db\"\n").?);
+    try testing.expectEqual(null, urlFromEnvFile("ZILE_DATABASE_URLX=1"));
+    try testing.expectEqual(null, urlFromEnvFile("DATABASE_URL=postgres://h/db")); // only zile's own name
     try testing.expectEqual(Client.psql, clientFor("postgresql://h/db").?.client);
     try testing.expectEqualStrings("app.db", clientFor("sqlite:app.db").?.target);
     try testing.expectEqual(Client.sqlite3, clientFor("/x/data.sqlite").?.client);

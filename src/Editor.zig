@@ -161,6 +161,11 @@ pub const Options = struct {
     /// Who answers in the conversation (`SPC a a`): Claude, as the CLI is
     /// signed in, or DeepSeek through the same CLI.
     chat_backend: Chat.Backend = .claude,
+    /// The conversation's model, effort and permission mode, as picked in
+    /// it (`m`, `e`, `SPC a p`; the CLI's names); empty: the CLI's own.
+    chat_model: []const u8 = "",
+    chat_effort: []const u8 = "",
+    chat_mode: []const u8 = "",
     /// Todo words and colour literals stand out (mini.hipatterns).
     highlight_patterns: bool = true,
     /// Other occurrences of the word under the cursor (mini.cursorword).
@@ -327,6 +332,13 @@ pub const CodeAction = struct {
 };
 
 /// A project-wide symbol from the language server (`SPC f w`); owned strings.
+pub const WorkspaceFile = struct {
+    /// As in `WorkspaceSymbol.path`. Owned.
+    path: []u8,
+    /// Empty until the server answers. Names owned.
+    symbols: []@import("syntax/objects.zig").Symbol = &.{},
+};
+
 pub const WorkspaceSymbol = struct {
     name: []u8,
     kind: []const u8,
@@ -772,6 +784,10 @@ code_actions: std.ArrayList(CodeAction) = .empty,
 /// Servers asked for code actions that haven't answered yet.
 code_actions_waiting: usize = 0,
 workspace_symbols: std.ArrayList(WorkspaceSymbol) = .empty,
+/// The symbol trees of the files project symbols were found in (asked of
+/// the server once per file while the picker is open): a project symbol
+/// is named as the file's own list names it (`System.init`, not `init`).
+workspace_files: std.ArrayList(WorkspaceFile) = .empty,
 /// Bookmarks (`m{key}`, `'{key}`, `SPC m`).
 marks: std.ArrayList(Mark) = .empty,
 /// Surround in progress: the range `ys` will wrap, the pair `cs` replaces.
@@ -1007,6 +1023,9 @@ side_owned: bool = false,
 chat_asked: u64 = 0,
 /// What `SPC a i` was opened on: a file and its selected lines (0-based).
 claude_ask: ?struct { path: []u8, lines: ?[2]usize } = null,
+/// A selection kept while a box is open on it (`SPC a i`, `SPC a s`): still
+/// drawn in its window, and selected again when the box closes.
+held_visual: ?struct { window: *Windows.Window, line: bool } = null,
 /// Tests never ask a model (they mustn't depend on one running).
 ai_offline: bool = @import("builtin").is_test,
 /// Word start a completion was last requested for, and whether its answer
@@ -1033,7 +1052,7 @@ action_origin: ?Picker.Kind = null,
 action_query: std.ArrayList(u8) = .empty,
 /// The picker was opened from visual mode (and how): menus give the
 /// selection back to the row they run.
-picker_visual: ?struct { line: bool } = null,
+picker_visual: ?struct { line: bool, window: *Windows.Window, buffer: *Buffer, cursor: usize, anchor: usize } = null,
 /// A folder chosen to work in (`c` in Files): the project root from then
 /// on (owned).
 work_dir: ?[]u8 = null,
@@ -1227,6 +1246,8 @@ pub fn deinit(ed: *Editor) void {
     ed.code_actions.deinit(ed.gpa);
     lsp_actions.clearWorkspaceSymbols(ed);
     ed.workspace_symbols.deinit(ed.gpa);
+    lsp_actions.clearWorkspaceFiles(ed);
+    ed.workspace_files.deinit(ed.gpa);
     ed.last_change.deinit(ed.gpa);
     ed.macro_keys.deinit(ed.gpa);
     ed.queue.deinit(ed.gpa);
@@ -1353,6 +1374,7 @@ pub fn text(ed: *Editor) *Text {
 pub fn handleKey(ed: *Editor, ev: KeyEvent) void {
     ed.rememberKey(ev);
     ed.routeKey(ev);
+    picker_query.selectionAfterPicker(ed);
     run_popup.keepPromptOneLine(ed);
     // A boxed prompt the key opened (wherever it went: the scratch pads,
     // a picker) is answered in a vim window, before the next key.
@@ -2026,9 +2048,8 @@ pub fn openFile(ed: *Editor, path: []const u8) !void {
     const cur = ed.buffer;
     if (cur.path == null and !cur.modified and cur.text.len() == 0) {
         lsp_ops.lspCloseBuffer(ed, cur);
-        cur.deinit(ed.gpa);
         state_files.restoreFileState(ed, &loaded);
-        cur.* = loaded;
+        cur.replaceWith(ed.gpa, loaded);
         ed.use_counter += 1;
         cur.last_used = ed.use_counter;
         git_ops.loadGitBase(ed, cur);
@@ -2115,6 +2136,12 @@ pub fn switchTo(ed: *Editor, b: *Buffer) void {
         side_float.close(ed);
         if (b == ed.buffer) return;
     }
+    // The box (command editor, Tell Claude...) gets out of the way: its
+    // window holds only its own text.
+    if (ed.cmd_float) |w| if (w == ed.window) {
+        run_popup.closeCommandEditor(ed);
+        if (b == ed.buffer) return;
+    };
     ed.buffer.saved = .{ .cursor = ed.view.cursor, .top = ed.view.top, .left = ed.view.left };
     state_files.leaveBuffer(ed, ed.buffer);
     ed.use_counter += 1;
@@ -2157,8 +2184,7 @@ pub fn killBuffer(ed: *Editor, b: *Buffer) !void {
         if (b.path) |bp| state_files.savePlaces(ed, bp, b.project);
         inlay.forgetJumps(ed, b);
         jumplist.forgetMarks(ed, b);
-        b.deinit(ed.gpa);
-        b.* = fresh;
+        b.replaceWith(ed.gpa, fresh);
         for (ed.window_list.items) |w| w.view = .{ .rows = w.view.rows, .cols = w.view.cols };
         ed.activate(b);
         return;
@@ -2186,7 +2212,7 @@ pub fn killBuffer(ed: *Editor, b: *Buffer) !void {
 
 pub fn openPicker(ed: *Editor, kind: Picker.Kind, query: []const u8) !void {
     // From visual mode (`SPC` on a selection): a menu row acts on it.
-    ed.picker_visual = if (ed.mode == .visual) .{ .line = ed.visual_line } else null;
+    ed.picker_visual = if (ed.mode == .visual) .{ .line = ed.visual_line, .window = ed.window, .buffer = ed.buffer, .cursor = ed.view.cursor, .anchor = ed.view.anchor } else null;
     picker_query.closePicker(ed);
     // The bottom panels are where a picker goes: it takes their place.
     claude_chat.hide(ed);

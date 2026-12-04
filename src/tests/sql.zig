@@ -108,7 +108,7 @@ test "SQL completion: tables and columns from the database, after an alias its c
     const made = std.process.run(gpa, testing.io, .{ .argv = &.{ "sqlite3", db, "create table users(id integer, email text); create table orders(id integer, total real);" } }) catch return error.SkipZigTest;
     gpa.free(made.stdout);
     gpa.free(made.stderr);
-    const env = try std.fmt.allocPrint(gpa, "DATABASE_URL=sqlite:{s}\n", .{db});
+    const env = try std.fmt.allocPrint(gpa, "ZILE_DATABASE_URL=sqlite:{s}\n", .{db});
     defer gpa.free(env);
     try tmp.dir.writeFile(testing.io, .{ .sub_path = ".env", .data = env });
     const path = try std.fs.path.join(gpa, &.{ dir, "q.sql" });

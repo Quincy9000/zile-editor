@@ -127,6 +127,9 @@ const Pending = union(enum) {
     /// `workspace/applyEdit` request; this reply carries nothing.
     execute_command,
     workspace_symbols,
+    /// The symbol tree of a file project symbols were found in (its path
+    /// as the editor has it, owned).
+    workspace_file: []u8,
     /// A source action asked for before saving (fix all, organize imports).
     save_action,
     save_action_resolve,
@@ -168,7 +171,7 @@ pub const Server = struct {
     /// as JSON.
     settings: ?[]const u8 = null,
     /// A Postgres server: started for a SQL file whose database (its
-    /// `DATABASE_URL`, the environment's or a `.env`'s) is Postgres, with
+    /// `ZILE_DATABASE_URL`, the environment's or a `.env`'s) is Postgres, with
     /// that URL in its environment. Other SQL keeps the editor's own list.
     postgres: bool = false,
 };
@@ -301,7 +304,7 @@ pub fn isSignatureTrigger(l: *const Lsp, cp: u21, open: bool) bool {
 }
 
 /// Starts server `index` for the project at `root_path` (which must outlive
-/// it). `database_url`: its `DATABASE_URL` (a Postgres server's).
+/// it). `database_url`: given to it as `DATABASE_URL` (a Postgres server's).
 pub fn start(ed: *Editor, index: usize, root_path: []const u8, database_url: ?[]const u8) !*Lsp {
     const gpa = ed.gpa;
     const log = logPath(gpa, index);
@@ -398,6 +401,11 @@ pub fn deinit(l: *Lsp) void {
     l.triggers.deinit(gpa);
     l.sig_triggers.deinit(gpa);
     l.sig_retriggers.deinit(gpa);
+    var pit = l.pending.valueIterator();
+    while (pit.next()) |v| switch (v.*) {
+        .workspace_file => |path| gpa.free(path),
+        else => {},
+    };
     l.pending.deinit(gpa);
     var titles = l.progress_titles.valueIterator();
     while (titles.next()) |t| gpa.free(t.*);
@@ -778,6 +786,17 @@ pub fn requestWorkspaceSymbols(l: *Lsp, query: []const u8) !void {
     try l.pending.put(l.gpa, id, .workspace_symbols);
 }
 
+/// The symbol tree of the file at `abs` (`path` as the editor has it): to
+/// name the project symbols found there as its own list does.
+fn requestWorkspaceFile(l: *Lsp, abs: []const u8, path: []const u8) !void {
+    const uri = try Client.uriFromPath(l.gpa, abs);
+    defer l.gpa.free(uri);
+    const owned = try l.gpa.dupe(u8, path);
+    errdefer l.gpa.free(owned);
+    const id = try l.client.request("textDocument/documentSymbol", .{ .textDocument = .{ .uri = uri } });
+    try l.pending.put(l.gpa, id, .{ .workspace_file = owned });
+}
+
 pub fn requestReferences(l: *Lsp, ed: *Editor) !void {
     const uri = l.docUri(ed) orelse return;
     const id = try l.client.request("textDocument/references", .{
@@ -921,6 +940,8 @@ fn dispatch(l: *Lsp, ed: *Editor, msg: std.json.Value) !void {
     const result = obj.get("result") orelse .null;
     if (obj.get("error")) |e| {
         if (req == .completion) ed.completion_pending = false;
+        // A file's tree it won't give: its symbols keep their plain names.
+        if (req == .workspace_file) return l.gpa.free(req.workspace_file);
         // A save waiting on this goes on without it.
         if (req == .save_action or req == .save_action_resolve) {
             file_ops.saveChainNext(ed);
@@ -1080,6 +1101,7 @@ fn dispatch(l: *Lsp, ed: *Editor, msg: std.json.Value) !void {
                 const path = try ed.relativePath(abs);
                 defer l.gpa.free(path);
                 const kind: usize = @intCast(int(field(sym, "kind")) orelse 0);
+                if (try lsp_actions.wantWorkspaceFile(ed, path)) l.requestWorkspaceFile(abs, path) catch {};
                 try lsp_actions.addWorkspaceSymbol(ed,
                     name,
                     if (kind < symbol_kinds.len) symbol_kinds[kind] else "",
@@ -1117,6 +1139,16 @@ fn dispatch(l: *Lsp, ed: *Editor, msg: std.json.Value) !void {
             }
             if (l.docs.get(f.buffer)) |doc| try l.collectTextEdits(ed, doc.uri, result, &edits);
             try formatting.applyFormatEdits(ed, f.buffer, edits.items, f.then_save);
+        },
+        .workspace_file => |path| {
+            defer l.gpa.free(path);
+            var list: std.ArrayList(Symbol) = .empty;
+            errdefer {
+                for (list.items) |s| l.gpa.free(s.name);
+                list.deinit(l.gpa);
+            }
+            try l.collectSymbols(result, "", &list);
+            try lsp_actions.workspaceFileArrived(ed, path, try list.toOwnedSlice(l.gpa));
         },
         .symbols => {
             var list: std.ArrayList(Symbol) = .empty;

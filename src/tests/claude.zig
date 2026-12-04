@@ -6,10 +6,12 @@ const Io = std.Io;
 const Claude = @import("../ai/Claude.zig");
 const Terminal = @import("../terminal/Terminal.zig");
 const window_ops = @import("../editor/window_ops.zig");
+const code_motion = @import("../editor/code_motion.zig");
 const ai_ghost = @import("../editor/ai_ghost.zig");
 const claude_panel = @import("../editor/claude_panel.zig");
 const claude_chat = @import("../editor/claude_chat.zig");
 const Chat = @import("../ai/Chat.zig");
+const settings = @import("../config/settings.zig");
 const project_ops = @import("../editor/project_ops.zig");
 const Editor = @import("../Editor.zig");
 const noWake = Editor.noWake;
@@ -156,6 +158,122 @@ test "SPC q q with the Claude panel: the last code window hides the panel first"
     try testing.expect(!ed.should_quit);
     try ed.feed("<Space>qq"); // then on to buffers / quitting
     try testing.expect(ed.should_quit);
+}
+
+test "SPC a a: the project's last conversation is carried on; SPC a c starts a new one" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buf: [Io.Dir.max_path_bytes]u8 = undefined;
+    const base = buf[0..try tmp.dir.realPath(io, &buf)];
+    const cfg = try std.fmt.allocPrintSentinel(gpa, "{s}/cfg", .{base}, 0);
+    defer gpa.free(cfg);
+    const setenv = @extern(*const fn ([*:0]const u8, [*:0]const u8, c_int) callconv(.c) c_int, .{ .name = "setenv" });
+    _ = setenv("CLAUDE_CONFIG_DIR", cfg.ptr, 1);
+    claude_chat.continue_last_in_tests = true;
+    defer claude_chat.continue_last_in_tests = false;
+
+    var ed = try testEditor("");
+    defer ed.deinit();
+    try project_ops.workIn(&ed, base);
+    const dir = Chat.sessionsDir(gpa, project_ops.projectRoot(&ed)).?;
+    defer gpa.free(dir);
+    try Io.Dir.cwd().createDirPath(io, dir);
+    const older = try std.fs.path.join(gpa, &.{ dir, "old-1.jsonl" });
+    defer gpa.free(older);
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = older, .data =
+        \\{"type":"user","isSidechain":false,"message":{"role":"user","content":"an old one"}}
+        \\
+    });
+    const file = try std.fs.path.join(gpa, &.{ dir, "last-2.jsonl" });
+    defer gpa.free(file);
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = file, .data =
+        \\{"type":"user","isSidechain":false,"message":{"role":"user","content":"fix the parser"}}
+        \\{"type":"assistant","isSidechain":false,"message":{"content":[{"type":"text","text":"Done."}]}}
+        \\
+    });
+    // The newer of the two (by when it was last added to).
+    const st = try Io.Dir.cwd().statFile(io, file, .{});
+    const old_file = try Io.Dir.cwd().openFile(io, older, .{ .mode = .read_write });
+    defer old_file.close(io);
+    try old_file.setTimestamps(io, .{ .access_timestamp = .{ .new = st.mtime.subDuration(.fromSeconds(3600)) }, .modify_timestamp = .{ .new = st.mtime.subDuration(.fromSeconds(3600)) } });
+
+    try claude_chat.toggle(&ed);
+    const c = ed.chat.?;
+    try testing.expectEqualStrings("last-2", c.session.?);
+    try testing.expect(c.entries.items.len >= 2);
+    try testing.expect(std.mem.indexOf(u8, ed.message.text(), "fix the parser") != null);
+    // A new one: an empty page with the keys, not the old rows under a note.
+    try ed.feed("<Esc>");
+    ed.chat_panel.focus = false;
+    try claude_chat.startOver(&ed);
+    try testing.expectEqual(null, c.session);
+    try testing.expectEqual(0, c.entries.items.len);
+    try testing.expect(ed.chat_panel.shown and ed.chat_panel.focus);
+    try claude_chat.startOver(&ed);
+    try testing.expectEqual(0, c.entries.items.len);
+}
+
+test "a file opened while the box is up: the box closes first, the file's buffer stays whole" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "b.zig", .data = "const b = 2;\n" });
+    var buf: [Io.Dir.max_path_bytes]u8 = undefined;
+    const file = try std.fmt.allocPrint(gpa, "{s}/b.zig", .{buf[0..try tmp.dir.realPath(io, &buf)]});
+    defer gpa.free(file);
+
+    var ed = try testEditor("const a = 1;\n");
+    defer ed.deinit();
+    const first = ed.buffer;
+    try ed.openFile(file);
+    const second = ed.buffer;
+    try claude_panel.claudeAskPrompt(&ed);
+    try testing.expect(ed.cmd_float != null);
+    ed.switchTo(first);
+    try testing.expectEqual(null, ed.cmd_float);
+    try testing.expectEqual(first, ed.buffer);
+    try testing.expectEqual(2, ed.buffers.items.len);
+    try testing.expect(std.mem.endsWith(u8, second.path.?, "/b.zig"));
+    ed.tick();
+}
+
+test "SPC a s: the selection goes to the conversation zile draws, through the box" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.zig", .data = "const a = 1;\nconst b = 2;\nconst c = 3;\n" });
+    var buf: [Io.Dir.max_path_bytes]u8 = undefined;
+    const base = buf[0..try tmp.dir.realPath(io, &buf)];
+    const file = try std.fmt.allocPrint(gpa, "{s}/a.zig", .{base});
+    defer gpa.free(file);
+
+    var ed = try testEditor("");
+    defer ed.deinit();
+    try ed.openFile(file);
+    try project_ops.workIn(&ed, base);
+    // No Claude Code terminal on screen: no `claude` started, the box opens
+    // on the lines, to go to the current conversation.
+    try ed.feed("Vj");
+    try claude_panel.claudeMention(&ed);
+    try testing.expectEqual(null, ed.claude);
+    try testing.expect(ed.cmd_float != null);
+    var title: [64]u8 = undefined;
+    try testing.expectEqualStrings("Tell Claude about a.zig:1-2", claude_panel.tellTitle(&ed, &title));
+    // The selection is still drawn in the code while the box is open...
+    const box = ed.window;
+    window_ops.focusWindow(&ed, ed.cmd_return.?);
+    try testing.expect(code_motion.selectionShown(&ed));
+    window_ops.focusWindow(&ed, box);
+    try testing.expect(!code_motion.selectionShown(&ed));
+    // ...and selected again when it closes.
+    try ed.feed("<Esc><Esc>");
+    try testing.expectEqual(null, ed.cmd_float);
+    try testing.expectEqual(Editor.Mode.visual, ed.mode);
+    try testing.expect(ed.visual_line);
 }
 
 test "SPC a i: a box to tell Claude something; Enter sends it and the code keeps the keyboard" {
@@ -411,6 +529,14 @@ test "Claude's slash commands and models: the CLI's own lists, in pickers" {
     try ed.feed("<Esc><Esc>");
 
     // The model: the row taken is asked for; the CLI says what answers now.
+    // (Each pick is kept in config.zon, looked at below.)
+    var cfg_dir = testing.tmpDir(.{});
+    defer cfg_dir.cleanup();
+    var cfg_buf: [Io.Dir.max_path_bytes]u8 = undefined;
+    const cfg_file = try std.fmt.allocPrint(testing.allocator, "{s}/config.zon", .{cfg_buf[0..try cfg_dir.dir.realPath(testing.io, &cfg_buf)]});
+    defer testing.allocator.free(cfg_file);
+    settings.test_file = cfg_file;
+    defer settings.test_file = null;
     try claude_chat.menu(&ed, .models);
     support.settlePicker(&ed);
     try ed.feed("j<CR>");
@@ -438,6 +564,24 @@ test "Claude's slash commands and models: the CLI's own lists, in pickers" {
     support.settlePicker(&ed);
     try ed.feed("jj<CR>");
     try testing.expect(std.mem.indexOf(u8, c.last_sent.items, "\"subtype\":\"set_permission_mode\",\"mode\":\"plan\"") != null);
+    // Remembered in config.zon, for the next zile.
+    const saved = try Io.Dir.cwd().readFileAlloc(testing.io, cfg_file, testing.allocator, .limited(1 << 16));
+    defer testing.allocator.free(saved);
+    try testing.expect(std.mem.indexOf(u8, saved, ".chatmode = \"plan\"") != null);
+    try testing.expect(std.mem.indexOf(u8, saved, ".chateffort = \"high\"") != null);
+    try testing.expect(std.mem.indexOf(u8, saved, ".chatmodel = ") != null);
+}
+
+test "the model, effort and permission mode in config.zon are the ones the conversation starts with" {
+    var ed = try testEditor("");
+    defer ed.deinit();
+    ed.options.chat_model = "opus";
+    ed.options.chat_effort = "high";
+    ed.options.chat_mode = "auto";
+    try claude_chat.toggle(&ed);
+    try testing.expectEqualStrings("opus", ed.chat.?.want_model.?);
+    try testing.expectEqualStrings("high", ed.chat.?.want_effort.?);
+    try testing.expectEqualStrings("auto", ed.chat.?.want_mode.?);
 }
 
 test "Claude is told what the editor shows; an edit it asks for is looked at in the code window" {

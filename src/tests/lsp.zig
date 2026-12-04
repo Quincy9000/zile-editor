@@ -980,6 +980,40 @@ test "diagnostics: a long message wraps onto rows under its line, which j skips"
     try testing.expectEqual(1, row_model.subRows(&ed, 0));
 }
 
+test "a file reloaded after an outside edit: the mouse's place over its old text is not used" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    // The mouse rests far along a long line of a file never edited here.
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.zig", .data = "const a = 1;\nconst b = 2; // a long line, rested on near its end\n" });
+    var buf: [Io.Dir.max_path_bytes]u8 = undefined;
+    const file = try std.fmt.allocPrint(gpa, "{s}/a.zig", .{buf[0..try tmp.dir.realPath(io, &buf)]});
+    defer gpa.free(file);
+    var ed = try testEditor("");
+    defer ed.deinit();
+    ed.setViewSize(10, 80);
+    try ed.openFile(file);
+    const before = ed.buffer.edit_version;
+    resting.mouseHover(&ed, .{ 1, 40 });
+    try testing.expect(ed.mouse_hover != null);
+    // Claude rewrites it shorter, a line more at the top: zile reloads it.
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.zig", .data = "//\n//\nx\n" });
+    try Editor.git_ops.reloadBuffer(&ed, ed.buffer);
+    try testing.expect(ed.buffer.edit_version > before);
+    const diags = try ed.gpa.alloc(Lsp.Diagnostic, 1);
+    diags[0] = .{ .line = 1, .col = 0, .end_line = 1, .end_col = 2, .severity = .err, .message = try ed.gpa.dupe(u8, "oops") };
+    try ed.check_results.append(ed.gpa, .{ .buffer = ed.buffer, .diags = diags, .libc = false });
+    var out: [4]*const Lsp.Diagnostic = undefined;
+    ed.now = notifications.timeAfter(&ed, 500);
+    try testing.expectEqual(0, borders.hoveredDiagnostics(&ed, &out).len);
+    // And a stale place handed in directly finds nothing (no overflow).
+    var stale = ed.mouse_hover.?;
+    stale.line = 1;
+    stale.pos = 1;
+    try testing.expectEqual(0, borders.diagnosticsUnder(&ed, stale, &out).len);
+}
+
 test "diagnostics: the mouse resting on one (or its message) finds it after a moment" {
     var ed = try testEditor("    const a = 1;\nnext\n");
     defer ed.deinit();

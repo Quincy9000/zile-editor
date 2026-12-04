@@ -67,5 +67,8 @@ pub fn diagnosticsUnder(ed: *const Editor, h: MouseHover, out: []*const Lsp.Diag
         out[0] = row_model.lineDiagnostic(ed, h.line) orelse return out[0..0];
         return out[0..1];
     };
-    return row_model.diagnosticsOn(ed, h.line, pos - ed.buffer.text.lineStart(h.line), out);
+    // (Never from a text that has changed since: but if it was, nothing.)
+    const t = &ed.buffer.text;
+    if (h.line >= t.lineCount() or pos < t.lineStart(h.line)) return out[0..0];
+    return row_model.diagnosticsOn(ed, h.line, pos - t.lineStart(h.line), out);
 }

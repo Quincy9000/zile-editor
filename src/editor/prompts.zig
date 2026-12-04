@@ -45,7 +45,7 @@ pub fn inputChanged(ed: *Editor) !void {
         .picker, .picker_normal => if (ed.picker) |p| {
             try p.queryChanged();
             // The server does this search: ask it again for the new text.
-            if (p.kind == .workspace_symbols) if (lsp_ops.lspFor(ed, ed.buffer)) |l| try l.requestWorkspaceSymbols(p.activeQuery());
+            if (p.kind == .workspace_symbols) if (lsp_ops.lspFor(ed, ed.buffer)) |l| try l.requestWorkspaceSymbols(@import("lsp_actions.zig").workspaceQuery(p.activeQuery()));
         },
         .search => try searchIncremental(ed),
         else => {},

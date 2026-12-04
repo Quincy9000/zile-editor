@@ -179,16 +179,46 @@ pub fn centerCursor(ed: *Editor) void {
     row_model.setTop(ed, row_model.stepRows(ed, row_model.cursorRow(ed), -@as(isize, @intCast(ed.view.rows / 2))));
 }
 
-/// The wheel, where something over the code takes it: an open picker goes
-/// through its rows, a bottom panel under the pointer scrolls. True when
-/// it was taken (the code under it stays where it is).
+/// The wheel, where something over the code takes it: a picker goes
+/// through its rows (its preview, under the pointer, scrolls), the SQL
+/// results and find and replace move through theirs, the completion list
+/// through its suggestions, a bottom panel under the pointer scrolls.
+/// What is open over the code (a picker, the results, replace) takes the
+/// wheel anywhere. True when it was taken (the code stays where it is).
 pub fn wheel(ed: *Editor, x: f32, y: f32, lines: isize) bool {
-    if (ed.picker) |p| {
-        if (lines != 0) {
-            p.sync();
-            p.moveClamped(if (lines > 0) 1 else -1);
-        }
+    const hits = @import("../ui/hits.zig");
+    const what: ?hits.Scroll = hits.scrollAt(x, y) orelse
+        if (ed.picker != null) .picker_list else if (ed.grid != null) .grid else if (ed.replace != null and ed.search_prompt != null) .replace else null;
+    if (what) |w| {
+        if (lines != 0) scrollIn(ed, w, lines);
         return true;
     }
     return @import("claude_chat.zig").wheel(ed, x, y, lines) or @import("pads.zig").wheel(ed, x, y, lines);
+}
+
+/// One wheel step over `what` (`lines`: three a notch, up negative).
+fn scrollIn(ed: *Editor, what: @import("../ui/hits.zig").Scroll, lines: isize) void {
+    const step: isize = if (lines > 0) 1 else -1;
+    switch (what) {
+        .picker_list => if (ed.picker) |p| {
+            p.sync();
+            p.moveClamped(step);
+        },
+        .picker_preview => if (ed.picker) |p| p.scrollPreview(lines),
+        .grid => if (ed.grid) |*g| {
+            g.row = clampStep(g.row, lines, g.rows.len);
+        },
+        .replace => if (ed.replace) |r| {
+            r.selected = clampStep(r.selected, step, r.matches().len);
+        },
+        .completion => if (@import("completion_ops.zig").completionShown(ed)) |c| {
+            c.selected = clampStep(c.selected, step, c.shown.items.len);
+        },
+    }
+}
+
+/// `i` moved by `by`, kept in 0..n.
+fn clampStep(i: usize, by: isize, n: usize) usize {
+    if (n == 0) return 0;
+    return @intCast(std.math.clamp(@as(isize, @intCast(i)) + by, 0, @as(isize, @intCast(n - 1))));
 }

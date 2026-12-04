@@ -13,6 +13,7 @@ const keymap = @import("../input/keymap.zig");
 const keys = @import("../input/keys.zig");
 const picker_view = @import("picker_view.zig");
 const gfx = @import("gfx.zig");
+const hits = @import("hits.zig");
 const operators = @import("../operators.zig");
 const Syntax = @import("../syntax/Syntax.zig");
 const Lsp = @import("../lsp/Lsp.zig");
@@ -149,6 +150,14 @@ pub fn hoverCell(ed: *Editor, font: *const Font, x: f32, y: f32) ?[2]usize {
     return .{ c.row, c.col };
 }
 
+/// The text area of window `w` wherever it is: a split, the command
+/// editor, a panel's text side.
+pub fn layoutFor(ed: *Editor, font: *const Font, w: *Editor.Windows.Window) Layout {
+    if (ed.cmd_float == w) return floatLayout(ed, font, w);
+    if (ed.side_window == w) return sideLayout(ed, font, w);
+    return windowLayout(ed, font, w);
+}
+
 /// The text area of window `w`: below its header (when there are several
 /// windows), in coordinates local to `x0`/`y0`.
 pub fn windowLayout(ed: *Editor, font: *const Font, w: *Editor.Windows.Window) Layout {
@@ -172,6 +181,7 @@ pub fn windowLayout(ed: *Editor, font: *const Font, w: *Editor.Windows.Window) L
 
 pub fn draw(ed: *Editor, font: *const Font, theme: *const Theme, l: Layout) void {
     gfx.clear(theme.bg);
+    hits.clear();
     for (ed.window_list.items) |w| drawWindow(ed, font, theme, w);
     // Claude's conversation: above the box to tell it something, if open.
     if (ed.chat_panel.shown) picker_view.drawChat(ed, font, theme, l, panelBottom(ed, l));
@@ -289,6 +299,7 @@ fn sideLayout(ed: *Editor, font: *const Font, f: *Editor.Windows.Window) Layout 
 fn drawSideWindow(ed: *Editor, font: *const Font, theme: *const Theme, f: *Editor.Windows.Window) void {
     const r = f.rect;
     rect(r.x, r.y, r.w, r.h, theme.bg);
+    hits.hit(r.x, r.y, r.w, r.h, .{ .text = f });
     const fl = sideLayout(ed, font, f);
     gfx.beginClip(r.x, r.y, r.w, r.h);
     defer gfx.endClip();
@@ -327,6 +338,7 @@ fn drawCmdFloat(ed: *Editor, font: *const Font, theme: *const Theme, f: *Editor.
     if (claude) rect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, theme.popup_border) else gfx.frame(r.x, r.y, r.w, r.h, theme.popup_border, theme.bg);
     rect(r.x, r.y, r.w, r.h, theme.bg);
     rect(r.x, r.y, r.w, font.cell_h, theme.status_bg);
+    hits.hit(r.x, r.y, r.w, r.h, .{ .text = f });
     const debug = ed.cmd_purpose == .debug;
     var title_buf: [160]u8 = undefined;
     const title: []const u8 = if (rewrite) Editor.claude_inline.title(ed, &title_buf) else if (claude) claude_panel.tellTitle(ed, &title_buf) else if (debug) "Debug command (this session)" else if (ed.cmd_prompt) |sp| sp.kind.title() else "Run command";
@@ -373,6 +385,7 @@ fn drawPopup(ed: *Editor, font: *const Font, theme: *const Theme, screen: Layout
     rect(0, 0, screen.width, screen.status_y, theme.backdrop);
     gfx.frame(r.x, r.y, r.w, r.h, theme.popup_border, theme.popup_bg);
     rect(r.x, r.y, r.w, r.h, theme.popup_bg);
+    hits.hit(r.x, r.y, r.w, r.h, .{ .popup_half = false });
 
     // Header: what runs here and how it is going.
     rect(r.x, r.y, r.w, ch, theme.status_bg);
@@ -417,6 +430,7 @@ fn drawPopup(ed: *Editor, font: *const Font, theme: *const Theme, screen: Layout
     // The shell under the run, with a header line of its own.
     const rows = splitRows(ed.term_size.rows);
     const sy = r.y + ch * @as(f32, @floatFromInt(1 + rows[0]));
+    hits.hit(r.x, sy, r.w, r.y + r.h - sy, .{ .popup_half = true });
     rect(r.x, sy, r.w, ch, theme.status_bg);
     _ = font.drawText("Terminal", r.x + cw, sy, if (run_keys) theme.status_dim else theme.status_fg);
     const hint = "C-\\: the other   Esc Esc hides";
@@ -600,7 +614,7 @@ fn drawText(ed: *Editor, font: *const Font, theme: *const Theme, l: Layout, focu
     unwrappedWindow(ed);
     defer unwrappedWindow(ed);
     const block: ?block_visual.Block = if (block_visual.active(ed)) block_visual.bounds(ed) else null;
-    const selection: ?operators.Range = if (ed.mode == .visual and block == null) code_motion.visualRange(ed) else null;
+    const selection: ?operators.Range = if (code_motion.selectionShown(ed) and block == null) code_motion.visualRange(ed) else null;
     const syntax: ?*const Syntax = if (ed.buffer.syntax) |*s| s else null;
     const t = ed.text();
     const v = &ed.view;
@@ -1125,7 +1139,7 @@ fn drawColorPicker(ed: *Editor, font: *const Font, theme: *const Theme, l: Layou
 fn drawToasts(ed: *Editor, font: *const Font, theme: *const Theme, l: Layout) void {
     const max_cols = 60;
     var y = font.cell_h;
-    for (ed.toasts.items) |*toast| {
+    for (ed.toasts.items, 0..) |*toast, i| {
         const text = clip(toast.text(), max_cols);
         const cols = cells(text) + 4;
         const w = @as(f32, @floatFromInt(cols)) * font.cell_w;
@@ -1138,6 +1152,7 @@ fn drawToasts(ed: *Editor, font: *const Font, theme: *const Theme, l: Layout) vo
             alpha = std.math.clamp(left_ms / Editor.Toast.fade_ms, 0, 1);
         }
         const accent = if (toast.kind == .err) theme.message_err else if (toast.busy) theme.diag_warning else theme.mode_normal;
+        hits.hit(x, y, w, font.cell_h, .{ .toast = i });
         rect(x - 1, y - 1, w + 2, font.cell_h + 2, faded(theme.popup_border, alpha));
         rect(x, y, w, font.cell_h, faded(theme.status_bg, alpha));
         rect(x, y, font.cell_w, font.cell_h, faded(accent, alpha));
@@ -1325,11 +1340,14 @@ fn drawKeyHints(ed: *Editor, font: *const Font, theme: *const Theme, l: Layout) 
     const y0 = @max(l.status_y - h - font.cell_h, 0);
     rect(x0 - 1, y0 - 1, w + 2, h + 2, theme.popup_border);
     rect(x0, y0, w, h, theme.popup_bg);
+    hits.hit(x0, y0, w, h, .inside);
     for (rows, 0..) |*r, i| {
         const col = i / nrows;
         if (col >= ncols) break;
         const x = x0 + @as(f32, @floatFromInt(1 + col * (col_w + gap))) * font.cell_w;
         const y = y0 + @as(f32, @floatFromInt(i % nrows)) * font.cell_h;
+        // A click types its key.
+        if (r.ev) |ev| hits.hit(x, y, @as(f32, @floatFromInt(col_w)) * font.cell_w, font.cell_h, .{ .keys = .one(ev) });
         _ = font.drawText(r.keyText(), x, y, theme.whichkey_key);
         var lx = x + @as(f32, @floatFromInt(key_w + 2)) * font.cell_w;
         if (r.group) lx = font.drawText("+", lx, y, theme.whichkey_group);
@@ -1746,9 +1764,11 @@ fn drawCompletion(ed: *Editor, font: *const Font, theme: *const Theme, l: Layout
     detail_w = @min(detail_w, 40);
     const cols = label_w + (if (detail_w > 0) detail_w + 2 else 0) + 2;
     const box = popupBoxUnder(font, theme, l, at.x - font.cell_w, at.y, sig_below, cols, rows);
+    hits.scrollArea(box.x, box.y, @as(f32, @floatFromInt(cols)) * font.cell_w, @as(f32, @floatFromInt(rows)) * font.cell_h, .completion);
     for (c.shown.items[first .. first + rows], first..) |i, row| {
         const item = c.items[i];
         const y = box.y + @as(f32, @floatFromInt(row - first)) * font.cell_h;
+        hits.hit(box.x, y, @as(f32, @floatFromInt(cols)) * font.cell_w, font.cell_h, .{ .completion = row });
         if (row == c.selected) {
             rect(box.x, y, @as(f32, @floatFromInt(cols)) * font.cell_w, font.cell_h, theme.selection_bg);
         }

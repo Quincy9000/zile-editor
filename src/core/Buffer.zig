@@ -205,6 +205,17 @@ pub fn deinit(b: *Buffer, gpa: Allocator) void {
     b.* = undefined;
 }
 
+/// `b` becomes `new` (a reload, a file in place of the scratch buffer),
+/// at a later version than it had: whatever was worked out for its old
+/// text (hover positions, hints, lenses) is seen to be stale, even when
+/// neither was ever edited (both at version 0).
+pub fn replaceWith(b: *Buffer, gpa: Allocator, new: Buffer) void {
+    const version = b.edit_version;
+    b.deinit(gpa);
+    b.* = new;
+    b.edit_version = version + 1;
+}
+
 /// Inserts text, keeping the syntax tree in step. (Undo recording is the
 /// editor's job; History replays through these too.)
 pub fn insert(b: *Buffer, gpa: Allocator, pos: usize, bytes: []const u8) Allocator.Error!void {

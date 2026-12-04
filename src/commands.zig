@@ -2635,7 +2635,7 @@ fn openPicker(comptime kind: Picker.Kind) Handler {
                     @memcpy(buf[guard..][0..text.len], text);
                     query = buf[0 .. text.len + guard];
                 }
-                code_motion.exitVisual(ed);
+                // The selection stays (drawn; Esc gives it back).
             }
             try ed.openPicker(kind, query);
         }
@@ -2948,7 +2948,6 @@ fn lspRequest(comptime what: enum { definition, references, hover, yank_type, im
                     if (ed.mode == .visual) {
                         first = t.lineOf(@min(ed.view.anchor, ed.view.cursor));
                         last = t.lineOf(@max(ed.view.anchor, ed.view.cursor));
-                        code_motion.exitVisual(ed);
                     }
                     try lsp_actions.requestCodeActions(ed, first, last);
                 },
@@ -3043,4 +3042,6 @@ fn pickerOpen(comptime target: ?Editor.OpenTarget) Handler {
 
 fn pickerClose(c: Context) !void {
     picker_query.closePicker(c.ed);
+    // A menu opened from a selection (SPC in visual mode) gives it back.
+    picker_query.restorePickerVisual(c.ed);
 }

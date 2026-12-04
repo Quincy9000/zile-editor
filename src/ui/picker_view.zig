@@ -18,6 +18,7 @@ const LineInput = @import("../input/LineInput.zig");
 const ResultGrid = @import("../ResultGrid.zig");
 
 const rect = render.rect;
+const hits = @import("hits.zig");
 const cells = render.cells;
 
 /// Below this many columns the preview pane is hidden.
@@ -41,6 +42,8 @@ fn dock(font: *const Font, l: render.Layout, want_rows: usize) Dock {
 fn drawPanel(theme: *const Theme, d: Dock) void {
     rect(d.bx, d.by, d.bw, d.bh, theme.popup_bg);
     rect(d.bx, d.by, d.bw, 1, theme.popup_border);
+    // (A click in it stays in it; outside puts it away.)
+    hits.hit(d.bx, d.by, d.bw, d.bh, .inside);
 }
 
 /// A list's height: about 45% of the window, 8 to 24 rows.
@@ -69,6 +72,9 @@ pub fn draw(p: *Picker, font: *const Font, theme: *const Theme, l: render.Layout
     const bw = d.bw;
     const bh = d.bh;
     drawPanel(theme, d);
+    // Clicks on it stay in it; the query line goes back to typing.
+    hits.hit(bx, by, bw, bh, .inside);
+    hits.hit(bx, by, bw, ch, .picker_query);
 
     drawQueryLine(p, font, theme, bx, by, box_cols);
     rect(bx, by + ch, bw, 1, theme.popup_border);
@@ -80,11 +86,15 @@ pub fn draw(p: *Picker, font: *const Font, theme: *const Theme, l: render.Layout
     const bar: usize = if (actionBar(p)) @min(actionBarLines(p, font, theme, bx, 0, box_cols, 0), box_rows -| 4) else 0;
     const visible = box_rows - 1 - bar;
     drawList(p, font, theme, bx, by + ch, list_cols, visible);
+    // The wheel: anywhere on the picker moves through its rows, but on the
+    // preview, where it scrolls that.
+    hits.scrollArea(bx, by, bw, bh, .picker_list);
 
     if (show_preview) {
         const px = bx + @as(f32, @floatFromInt(list_cols)) * cw;
         rect(px, by + ch, 1, @as(f32, @floatFromInt(visible)) * ch, theme.popup_border);
         drawPreview(p, font, theme, px + cw, by + ch, box_cols - list_cols - 2, visible);
+        hits.scrollArea(px, by + ch, bx + bw - px, @as(f32, @floatFromInt(visible)) * ch, .picker_preview);
     }
     if (bar > 0) _ = actionBarLines(p, font, theme, bx, by + bh - @as(f32, @floatFromInt(bar)) * ch, box_cols, bar);
 }
@@ -114,11 +124,15 @@ const Flow = struct {
         }
     }
 
-    /// One `key label`.
-    fn put(f: *Flow, key: []const u8, label: []const u8) void {
+    /// One `key label`; a click on it types `notation` (null: nothing).
+    fn put(f: *Flow, key: []const u8, label: []const u8, notation: ?[]const u8) void {
         f.fit(cells(key) + 1 + cells(label));
         const cw = f.font.cell_w;
         if (f.line < f.paint) {
+            if (notation) |n| {
+                const k = hits.Keys.parse(n);
+                if (k.len > 0) hits.hit(f.x, f.y(), @as(f32, @floatFromInt(cells(key) + 1 + cells(label))) * cw, f.font.cell_h, .{ .keys = k });
+            }
             _ = f.font.drawText(key, f.x, f.y(), f.theme.whichkey_group);
             _ = f.font.drawText(label, f.x + @as(f32, @floatFromInt(cells(key) + 1)) * cw, f.y(), f.theme.status_dim);
         }
@@ -144,9 +158,12 @@ fn drawScopes(p: *const Picker, f: *Flow) void {
     f.fit(need);
     if (f.line < f.paint) {
         var x = f.font.drawText("Tab", f.x, f.y(), f.theme.whichkey_group) + f.font.cell_w;
+        hits.hit(f.x, f.y(), x - f.x, f.font.cell_h, .{ .keys = hits.Keys.parse("<Tab>") });
         for (group, 0..) |sc, i| {
             if (i > 0) x = f.font.drawText(" · ", x, f.y(), f.theme.status_dim);
+            const x0 = x;
             x = f.font.drawText(sc.name, x, f.y(), if (sc.kind == p.kind) f.theme.fg else f.theme.status_dim);
+            hits.hit(x0, f.y(), x - x0, f.font.cell_h, .{ .picker_scope = i });
         }
     }
     f.x += @as(f32, @floatFromInt(need + 3)) * f.font.cell_w;
@@ -163,8 +180,8 @@ fn actionBarLines(p: *const Picker, font: *const Font, theme: *const Theme, x0: 
     var f: Flow = .{ .font = font, .theme = theme, .x0 = x0 + cw, .x = x0 + cw, .end = x0 + @as(f32, @floatFromInt(cols -| 1)) * cw, .y0 = y, .paint = paint };
     const typing = p.ed.mode == .picker;
     if (sources.rowKeys(p.kind).len > 0) {
-        f.put("key", "runs its row");
-        f.put(filterKey(p), "type to filter");
+        f.put("key", "runs its row", null);
+        f.put(filterKey(p), "type to filter", filterKey(p));
         return f.line + 1;
     }
     drawScopes(p, &f);
@@ -172,12 +189,13 @@ fn actionBarLines(p: *const Picker, font: *const Font, theme: *const Theme, x0: 
     const actions = sources.itemActions(p.kind);
     if (!places and actions.len == 0) return f.line + 1;
     var buf: [16]u8 = undefined;
+    var nbuf: [16]u8 = undefined;
     if (places) {
-        f.put("⏎", "open");
-        f.put("C-v", "split right");
-        f.put("C-s", "split below");
+        f.put("⏎", "open", "<CR>");
+        f.put("C-v", "split right", "<C-v>");
+        f.put("C-s", "split below", "<C-s>");
     }
-    if (sources.altAccept(p.kind)) |alt| f.put("C-⏎", alt.label);
+    if (sources.altAccept(p.kind)) |alt| f.put("C-⏎", alt.label, "<C-CR>");
     for (actions) |a| {
         const key = if (!typing and a.key != 0)
             std.fmt.bufPrint(&buf, "{c}", .{a.key}) catch continue
@@ -187,11 +205,46 @@ fn actionBarLines(p: *const Picker, font: *const Font, theme: *const Theme, x0: 
             std.fmt.bufPrint(&buf, "Esc {c}", .{a.key}) catch continue
         else
             continue;
-        f.put(key, a.label);
+        const notation = if (!typing and a.key != 0)
+            std.fmt.bufPrint(&nbuf, "{c}", .{a.key}) catch continue
+        else if (a.ctrl != 0)
+            std.fmt.bufPrint(&nbuf, "<C-{c}>", .{a.ctrl}) catch continue
+        else
+            std.fmt.bufPrint(&nbuf, "<Esc>{c}", .{a.key}) catch continue;
+        f.put(key, a.label, notation);
     }
-    f.put("S-Tab", "all");
-    if (typing) f.put("Esc", "normal mode");
+    f.put("S-Tab", "all", "<S-Tab>");
+    if (typing) f.put("Esc", "normal mode", "<Esc>");
     return f.line + 1;
+}
+
+/// A hint like "  j/k move · Enter run · q close": each part whose key is
+/// one key (`q`, `Enter`, `Esc`) is clicked as that key.
+fn drawHintKeys(hint: []const u8, font: *const Font, x0: f32, y: f32, color: Theme.Color) f32 {
+    var x = x0;
+    var parts = std.mem.splitSequence(u8, hint, " · ");
+    var first = true;
+    while (parts.next()) |part| {
+        if (!first) x = font.drawText(" · ", x, y, color);
+        first = false;
+        const start = x;
+        x = font.drawText(part, x, y, color);
+        const trimmed = std.mem.trimStart(u8, part, " ");
+        const key = trimmed[0 .. std.mem.indexOfScalar(u8, trimmed, ' ') orelse trimmed.len];
+        const notation: ?[]const u8 = if (std.mem.eql(u8, key, "Enter"))
+            "<CR>"
+        else if (std.mem.eql(u8, key, "Esc"))
+            "<Esc>"
+        else if (key.len == 1 and key[0] != '<')
+            key
+        else
+            null;
+        if (notation) |n| {
+            const k = hits.Keys.parse(n);
+            if (k.len > 0) hits.hit(start, y, x - start, font.cell_h, .{ .keys = k });
+        }
+    }
+    return x;
 }
 
 fn drawQueryLine(p: *Picker, font: *const Font, theme: *const Theme, bx: f32, y: f32, box_cols: usize) void {
@@ -234,7 +287,7 @@ fn drawQueryLine(p: *Picker, font: *const Font, theme: *const Theme, bx: f32, y:
                     (if (slash) "  j/k move · Enter run · / type · q close" else "  j/k move · Enter run · i type · q close");
             } else "  j/k move · Enter open · i type · q close",
         };
-        x = font.drawText(hint, x, y, theme.status_dim);
+        x = drawHintKeys(hint, font, x, y, theme.status_dim);
     }
 
     // "matched/total", with an ellipsis while the source is still producing.
@@ -278,6 +331,7 @@ fn drawList(p: *Picker, font: *const Font, theme: *const Theme, x0: f32, y0: f32
         const width = @as(f32, @floatFromInt(list_cols)) * cw;
         // Found elsewhere (the explorer's second search): under a line.
         if (row > p.top and p.isGlobalRow(row) and !p.isGlobalRow(row - 1)) rect(x0, y, width, 1, theme.popup_border);
+        hits.hit(x0, y, width, ch, .{ .picker_row = row });
         if (row == p.selected) {
             rect(x0, y, width, ch, theme.selection_bg);
             rect(x0, y, 2, ch, theme.cursor);
@@ -495,6 +549,7 @@ pub fn drawReplace(r: *Replace, font: *const Font, theme: *const Theme, l: rende
     const bw = d.bw;
     const bh = d.bh;
     drawPanel(theme, d);
+    hits.scrollArea(bx, by, bw, bh, .replace);
 
     // Find    › needle                                  12 in 4 files
     // Replace › replacement
@@ -669,6 +724,8 @@ pub fn drawGrid(g: *ResultGrid, font: *const Font, theme: *const Theme, l: rende
     const ch = font.cell_h;
     const d = dock(font, l, listRows(font, l) + 4);
     drawPanel(theme, d);
+    hits.hit(d.bx, d.by, d.bw, d.bh, .inside);
+    hits.scrollArea(d.bx, d.by, d.bw, d.bh, .grid);
     const x0 = d.bx + cw;
     const cols = d.cols -| 2;
     // Title, rows, column names, the value, the keys: 5 lines that aren't rows.
@@ -731,6 +788,7 @@ pub fn drawGrid(g: *ResultGrid, font: *const Font, theme: *const Theme, l: rende
             const w = g.widths[c];
             const cell_w = @as(f32, @floatFromInt(w)) * cw;
             const here = r == g.row and c == g.col;
+            hits.hit(cx, y, cell_w, ch, .{ .grid_cell = .{ .row = r, .col = c } });
             if (g.selected(r, c)) rect(cx, y, cell_w, ch, theme.selection_bg);
             if (g.matches(r, c) and !here) rect(cx, y, cell_w, ch, theme.search_match);
             // The cell under the cursor, all of it, is the cursor: in a
@@ -923,6 +981,10 @@ fn drawPanes(ed: *Editor, font: *const Font, theme: *const Theme, l: render.Layo
     p.area = .{ .x = 0, .y = by, .w = l.width, .h = g.bh };
     p.text_x = g.text.x;
     rect(0, by, l.width, g.bh, theme.popup_bg);
+    const which: hits.Panel = if (p == &ed.chat_panel) .chat else .pads;
+    hits.hit(0, by, l.width, g.bh, .inside);
+    // (While a buffer shows over the text side, the click is the buffer's.)
+    if (ed.side_window == null) hits.hit(g.text.x, g.text.y, g.text.w, g.text.h, .{ .pane_text = which });
     rect(0, by, l.width, 1, theme.popup_border);
 
     var x = font.drawText(spec.title, cw, by, if (p.focus) theme.mode_picker else theme.status_dim);
@@ -948,6 +1010,7 @@ fn drawPanes(ed: *Editor, font: *const Font, theme: *const Theme, l: render.Layo
         if (i >= spec.count) break;
         const row: PaneRow = ctx.row(theme, i);
         const y = body_y + @as(f32, @floatFromInt(r)) * ch;
+        hits.hit(0, y, @as(f32, @floatFromInt(g.list_cols)) * cw, ch, .{ .pane_row = .{ .panel = which, .row = i } });
         if (i == p.sel) {
             rect(0, y, @as(f32, @floatFromInt(g.list_cols)) * cw, ch, theme.selection_bg);
             if (p.focus and !in_text) rect(0, y, 2, ch, theme.cursor);

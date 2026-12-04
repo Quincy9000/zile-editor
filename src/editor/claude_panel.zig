@@ -267,7 +267,12 @@ pub fn diagnosticsJson(ed: *Editor, gpa: Allocator, uri: ?[]const u8) ![]u8 {
 
 /// `SPC a s`: mentions the selected lines (visual mode) or the file in
 /// Claude's prompt, and shows the panel.
+/// `SPC a s`: the selection (or file) goes to the conversation on hand: the
+/// one zile draws (the last one picked, `SPC a r`), through the box to say
+/// something about it; Claude Code's own terminal when that is on screen.
 pub fn claudeMention(ed: *Editor) !void {
+    const term_shown = if (ed.claude) |c| (if (c.term) |t| window_ops.windowShowing(ed, t) != null else false) else false;
+    if (!term_shown) return claudeAskPrompt(ed);
     const target = try claudeTarget(ed) orelse return;
     defer ed.gpa.free(target.path);
     try showClaude(ed);
@@ -307,7 +312,7 @@ pub fn claudeAskPrompt(ed: *Editor) !void {
             const lines: [2]usize = .{ t.lineOf(@min(ed.view.anchor, ed.view.cursor)), t.lineOf(@max(ed.view.anchor, ed.view.cursor)) };
             ed.claude_ask = .{ .path = try ed.absolutePath(path), .lines = lines };
         };
-        code_motion.exitVisual(ed);
+        code_motion.holdVisual(ed);
     }
     try run_popup.editCommand(ed, "", .claude, null);
 }

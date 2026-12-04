@@ -20,6 +20,7 @@ const picker_ops = @import("editor/picker_ops.zig");
 const borders = @import("editor/borders.zig");
 const resting = @import("editor/resting.zig");
 const row_model = @import("editor/row_model.zig");
+const mouse_ops = @import("editor/mouse_ops.zig");
 const version = @import("version.zig");
 
 // A crash in the terminal: the terminal put back before the crash prints.
@@ -338,13 +339,25 @@ fn handleMouse(ed: *Editor, font: *const Font) void {
     }
     const clicked = rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT);
     hoverMouse(ed, font, pos);
+    // Double and triple clicks: by the screen cell pressed.
+    const n_clicks: u8 = if (clicked) clicks.count(@intFromFloat(@max(pos.y / font.cell_h, 0)), @intFromFloat(@max(pos.x / font.cell_w, 0)), rl.GetTime()) else 0;
+    // What is open over the windows (pickers, menus, panels, popups) first.
+    if (clicked) switch (mouse_ops.press(ed, pos.x, pos.y, n_clicks)) {
+        .taken => return,
+        .passed => {},
+        .text => |w| {
+            const l = render.layoutFor(ed, font, w);
+            if (l.cellAt(font, pos.x - l.x0, pos.y - l.y0)) |cell| row_model.mousePress(ed, cell.row, cell.col, n_clicks);
+            return;
+        },
+    };
     if (borderMouse(ed, pos, clicked)) return;
     // A press that started on text: dragging selects, letting go copies.
     if (ed.mouse_drag != null and !clicked) {
         if (rl.IsMouseButtonReleased(rl.MOUSE_BUTTON_LEFT) or !rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT)) {
             row_model.mouseRelease(ed);
         } else if (rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT)) {
-            const l = render.windowLayout(ed, font, ed.window);
+            const l = render.layoutFor(ed, font, ed.window);
             if (l.cellAt(font, pos.x - l.x0, pos.y - l.y0)) |cell| row_model.mouseDrag(ed, cell.row, cell.col);
         }
     }
@@ -372,7 +385,7 @@ fn handleMouse(ed: *Editor, font: *const Font) void {
     smooth_scrolling.scrollSmooth(ed, -wheel * 3);
     if (clicked) {
         const l = render.windowLayout(ed, font, w);
-        if (l.cellAt(font, pos.x - l.x0, pos.y - l.y0)) |cell| row_model.mousePress(ed, cell.row, cell.col, clicks.count(cell.row, cell.col, rl.GetTime()));
+        if (l.cellAt(font, pos.x - l.x0, pos.y - l.y0)) |cell| row_model.mousePress(ed, cell.row, cell.col, n_clicks);
     }
 }
 

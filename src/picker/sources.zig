@@ -485,7 +485,7 @@ const ClaudeMenu = Menu("AI", &.{
     .{ .key = 'x', .label = "Stop what it is doing", .command = "claude_stop" },
     .{ .key = 'c', .label = "A new conversation", .command = "claude_new" },
     .{ .key = 't', .label = "Claude Code's own terminal", .command = "claude_panel" },
-    .{ .key = 's', .label = "Send the file / selection", .command = "claude_send" },
+    .{ .key = 's', .label = "Send the file / selection to the conversation", .command = "claude_send" },
     .{ .key = 'i', .label = "Tell it... (a box: Enter sends, you stay in the code)", .command = "claude_ask" },
 });
 
@@ -1042,6 +1042,22 @@ const Files = struct {
         .{"zig-out"}, .{"zig-pkg"}, .{"node_modules"}, .{"target"}, .{"__pycache__"},
     });
 
+    /// `skip_dirs` for rg: `-g !zig-out/` and so on.
+    const skip_globs = blk: {
+        const dirs = skip_dirs.keys();
+        var args: [dirs.len * 2][]const u8 = undefined;
+        for (dirs, 0..) |k, i| {
+            args[2 * i] = "-g";
+            args[2 * i + 1] = "!" ++ k ++ "/";
+        }
+        const final = args;
+        break :blk final;
+    };
+
+    /// How many folders down typing looks below a folder that isn't in a
+    /// project (in one, it is all of the project's files).
+    pub const levels_down = 5;
+
     /// How many visited files go first.
     const max_seeded = 30;
 
@@ -1089,22 +1105,35 @@ const Files = struct {
     /// from ripgrep or git when available (so .gitignore applies), else by
     /// walking the directory.
     pub fn eachProjectFile(e: *Engine, ctx: anytype, comptime onFile: fn (@TypeOf(ctx), *Engine, []const u8, usize) anyerror!void) !void {
-        if (haveRg(e.io)) {
-            const Adapter = struct {
-                inner: @TypeOf(ctx),
-                n: usize = 0,
-                fn record(a: *@This(), eng: *Engine, path: []const u8) !bool {
-                    a.n += 1;
-                    try onFile(a.inner, eng, path, a.n);
-                    return true;
-                }
-            };
-            var adapter: Adapter = .{ .inner = ctx };
-            // Hidden files too (`.env`, `.github/`), not the repository's.
-            if (try streamCommand(e, &.{ "rg", "--files", "--null", "--no-require-git", "--hidden", "-g", "!.git/" }, 0, &adapter, Adapter.record)) return;
-        }
+        // Hidden files too (`.env`, `.github/`), not the repository's.
+        if (try rgFiles(e, &.{ "rg", "--files", "--null", "--no-require-git", "--hidden", "-g", "!.git/" }, ctx, onFile)) return;
         if (try gitFiles(e, ctx, onFile)) return;
-        try walk(e, ctx, onFile);
+        try walk(e, ctx, onFile, null);
+    }
+
+    /// `eachProjectFile` for a folder in no project: its files at most
+    /// `levels_down` folders below it, not hidden ones or `skip_dirs` (a
+    /// `.gitignore` there still counts).
+    pub fn eachFileDown(e: *Engine, ctx: anytype, comptime onFile: fn (@TypeOf(ctx), *Engine, []const u8, usize) anyerror!void) !void {
+        const depth = std.fmt.comptimePrint("{d}", .{levels_down + 1});
+        if (try rgFiles(e, &([_][]const u8{ "rg", "--files", "--null", "--no-require-git", "--max-depth", depth } ++ skip_globs), ctx, onFile)) return;
+        try walk(e, ctx, onFile, levels_down);
+    }
+
+    /// The files `argv` (an `rg --files --null`) lists; false without rg.
+    fn rgFiles(e: *Engine, argv: []const []const u8, ctx: anytype, comptime onFile: fn (@TypeOf(ctx), *Engine, []const u8, usize) anyerror!void) !bool {
+        if (!haveRg(e.io)) return false;
+        const Adapter = struct {
+            inner: @TypeOf(ctx),
+            n: usize = 0,
+            fn record(a: *@This(), eng: *Engine, path: []const u8) !bool {
+                a.n += 1;
+                try onFile(a.inner, eng, path, a.n);
+                return true;
+            }
+        };
+        var adapter: Adapter = .{ .inner = ctx };
+        return streamCommand(e, argv, 0, &adapter, Adapter.record);
     }
 
     /// Inside a git repo, git knows exactly which files matter (.gitignore etc).
@@ -1126,7 +1155,9 @@ const Files = struct {
         return true;
     }
 
-    fn walk(e: *Engine, ctx: anytype, comptime onFile: anytype) !void {
+    /// Every file below `e.root`; with `levels`, at most that many folders
+    /// down.
+    fn walk(e: *Engine, ctx: anytype, comptime onFile: anytype, levels: ?usize) !void {
         const io = e.io;
         var root = try Io.Dir.cwd().openDir(io, e.root, .{ .iterate = true });
         defer root.close(io);
@@ -1145,6 +1176,7 @@ const Files = struct {
             switch (entry.kind) {
                 .directory => {
                     if (skip_dirs.has(entry.basename)) continue;
+                    if (levels) |l| if (entry.depth() > l) continue;
                     w.enter(io, entry) catch {};
                 },
                 .file, .sym_link => {
@@ -1243,8 +1275,9 @@ const Browse = struct {
     }
 
     /// Typing searches below the folder too (`main.c` finds `src/main.c`):
-    /// the visited files there first, then every file from `rg --files`.
-    /// Only inside a project, so `~` or `/` aren't crawled.
+    /// the visited files there first, then every file from `rg --files`;
+    /// in a folder that is in no project, `Files.levels_down` folders down
+    /// (so `~` or `/` aren't crawled to the bottom).
     pub fn fillTyped(ed: *Editor, e: *Engine) !void {
         const dir = ed.browse_dir.items;
         e.root = try e.items.arena.allocator().dupe(u8, dir);
@@ -1290,8 +1323,12 @@ const Browse = struct {
     };
 
     pub fn produce(e: *Engine) anyerror!void {
-        // The folder's files below it, in a project (not all of `~` or `/`).
-        if (@import("../core/Project.zig").detect(e.io, e.root) != null) try Files.eachProjectFile(e, e.items.count(), addBelow);
+        // The folder's files below it: all of them in a project, else a few
+        // folders down (not all of `~` or `/`).
+        if (@import("../core/Project.zig").detect(e.io, e.root) != null)
+            try Files.eachProjectFile(e, e.items.count(), addBelow)
+        else
+            try Files.eachFileDown(e, e.items.count(), addBelow);
     }
 
     const Elsewhere = struct {

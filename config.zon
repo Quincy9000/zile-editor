@@ -59,6 +59,13 @@
     // writes it here; each change starts a new conversation.
     .chatbackend = .claude,
 
+    // The conversation's model, effort and permission mode, by the claude
+    // CLI's names ("" for its own default). Picking one in zile (m, e in
+    // the conversation, SPC a p) writes it here.
+    .chatmodel = "",
+    .chateffort = "",
+    .chatmode = "",
+
     // The Files picker's search of your home folder skips caches and
     // build output.
     .homefilter = true,

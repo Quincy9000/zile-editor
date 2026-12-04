@@ -26,6 +26,7 @@ const picker_ops = @import("../editor/picker_ops.zig");
 const borders = @import("../editor/borders.zig");
 const resting = @import("../editor/resting.zig");
 const row_model = @import("../editor/row_model.zig");
+const mouse_ops = @import("../editor/mouse_ops.zig");
 const prompts = @import("../editor/prompts.zig");
 
 pub const Options = struct {
@@ -264,6 +265,18 @@ fn mouse(ed: *Editor, font: *const Font, m: input.Mouse) void {
     // border on screen, the lower window's header (its file's name). It is
     // dragged by its top edge, so it stays under the pointer.
     const slop: Editor.Windows.Slop = .{ .x = Grid.cell_w * 0.6, .above = 0, .below = Grid.cell_h * 0.6 };
+    // What is open over the windows (pickers, menus, panels, popups) first.
+    const n_clicks: u8 = if (m.kind == .press) clicks.count(m.row, m.col, seconds(ed)) else 0;
+    if (m.kind == .press) switch (mouse_ops.press(ed, x, y, n_clicks)) {
+        .taken => return,
+        .passed => {},
+        .text => |w| {
+            resting.mouseHover(ed, null);
+            const l = render.layoutFor(ed, font, w);
+            if (l.cellAt(font, x - l.x0, y - l.y0)) |cell| row_model.mousePress(ed, cell.row, cell.col, n_clicks);
+            return;
+        },
+    };
     const busy = switch (m.kind) {
         .drag => borders.borderDrag(ed, x, y - Grid.cell_h * 0.5),
         .release => borders.borderRelease(ed),
@@ -278,6 +291,14 @@ fn mouse(ed: *Editor, font: *const Font, m: input.Mouse) void {
         return;
     }
     resting.mouseHover(ed, null);
+    // A press that started on text (a split's, the command editor's...):
+    // dragging selects, letting go copies.
+    if (ed.mouse_drag != null and (m.kind == .drag or m.kind == .release)) {
+        if (m.kind == .release) return row_model.mouseRelease(ed);
+        const l = render.layoutFor(ed, font, ed.window);
+        if (l.cellAt(font, x - l.x0, y - l.y0)) |cell| row_model.mouseDrag(ed, cell.row, cell.col);
+        return;
+    }
     if (run_popup.popupTerminal(ed)) |t| {
         switch (m.kind) {
             .wheel_up => t.scroll(-3),
@@ -309,11 +330,10 @@ fn mouse(ed: *Editor, font: *const Font, m: input.Mouse) void {
         .press => {
             window_ops.focusWindow(ed, w);
             const l = render.windowLayout(ed, font, w);
-            const now = seconds(ed);
-            if (l.cellAt(font, x - l.x0, y - l.y0)) |cell| row_model.mousePress(ed, cell.row, cell.col, clicks.count(cell.row, cell.col, now));
+            if (l.cellAt(font, x - l.x0, y - l.y0)) |cell| row_model.mousePress(ed, cell.row, cell.col, n_clicks);
         },
         .drag => {
-            const l = render.windowLayout(ed, font, ed.window);
+            const l = render.layoutFor(ed, font, ed.window);
             if (l.cellAt(font, x - l.x0, y - l.y0)) |cell| row_model.mouseDrag(ed, cell.row, cell.col);
         },
         .release => row_model.mouseRelease(ed),
