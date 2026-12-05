@@ -201,6 +201,7 @@ const builtin_servers = [_]Server{
     .{ .languages = &.{.{ "sql", "sql" }}, .name = "postgres-language-server", .command = &.{ "postgres-language-server", "lsp-proxy" }, .postgres = true },
     .{ .languages = &.{.{ "html", "html" }}, .name = "html", .command = &.{ "vscode-html-language-server", "--stdio" } },
     .{ .languages = &.{.{ "css", "css" }}, .name = "css", .command = &.{ "vscode-css-language-server", "--stdio" } },
+    .{ .languages = &.{.{ "dockerfile", "dockerfile" }}, .name = "docker-langserver", .command = &.{ "docker-langserver", "--stdio" } },
     .{
         .languages = &.{.{ "json", "json" }},
         .name = "json",

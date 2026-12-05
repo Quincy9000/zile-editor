@@ -47,21 +47,25 @@ const git = icon(0xE702, "#f14c28");
 const lock = icon(0xF023, "#bbbbbb");
 const image = icon(0xF1C5, "#a074c4");
 const text = icon(0xF15C, "#89e051");
+const docker = icon(0xE7B0, "#458ee6");
 
 const by_extension = std.StaticStringMap(Icon).initComptime(.{
-    .{ "zig", zig },        .{ "zon", zig },        .{ "c", c_lang },      .{ "h", header },       .{ "cpp", cpp },
-    .{ "cc", cpp },         .{ "hpp", header },     .{ "rs", rust },       .{ "py", python },      .{ "js", javascript },
-    .{ "mjs", javascript }, .{ "jsx", javascript }, .{ "ts", typescript }, .{ "tsx", typescript }, .{ "json", json },
-    .{ "md", markdown },    .{ "lua", lua },        .{ "go", go },         .{ "html", html },      .{ "css", css },
-    .{ "scss", css },       .{ "sh", shell },       .{ "bash", shell },    .{ "zsh", shell },      .{ "fish", shell },
-    .{ "toml", config },    .{ "yaml", config },    .{ "yml", config },    .{ "ini", config },     .{ "conf", config },
-    .{ "lock", lock },      .{ "png", image },      .{ "jpg", image },     .{ "jpeg", image },     .{ "gif", image },
-    .{ "svg", image },      .{ "webp", image },     .{ "txt", text },      .{ "scm", config },
+    .{ "zig", zig },           .{ "zon", zig },        .{ "c", c_lang },      .{ "h", header },       .{ "cpp", cpp },
+    .{ "cc", cpp },            .{ "hpp", header },     .{ "rs", rust },       .{ "py", python },      .{ "js", javascript },
+    .{ "mjs", javascript },    .{ "jsx", javascript }, .{ "ts", typescript }, .{ "tsx", typescript }, .{ "json", json },
+    .{ "md", markdown },       .{ "lua", lua },        .{ "go", go },         .{ "html", html },      .{ "css", css },
+    .{ "scss", css },          .{ "sh", shell },       .{ "bash", shell },    .{ "zsh", shell },      .{ "fish", shell },
+    .{ "toml", config },       .{ "yaml", config },    .{ "yml", config },    .{ "ini", config },     .{ "conf", config },
+    .{ "lock", lock },         .{ "png", image },      .{ "jpg", image },     .{ "jpeg", image },     .{ "gif", image },
+    .{ "svg", image },         .{ "webp", image },     .{ "txt", text },      .{ "scm", config },     .{ "dockerfile", docker },
+    .{ "Dockerfile", docker },
 });
 
 const by_name = std.StaticStringMap(Icon).initComptime(.{
-    .{ ".gitignore", git }, .{ ".gitmodules", git }, .{ ".gitattributes", git }, .{ "Makefile", config },
-    .{ "LICENSE", text },   .{ "README", text },     .{ "Cargo.lock", lock },
+    .{ ".gitignore", git },            .{ ".gitmodules", git },            .{ ".gitattributes", git }, .{ "Makefile", config },
+    .{ "LICENSE", text },              .{ "README", text },                .{ "Cargo.lock", lock },    .{ "Dockerfile", docker },
+    .{ "Containerfile", docker },      .{ ".dockerignore", docker },       .{ "compose.yml", docker }, .{ "compose.yaml", docker },
+    .{ "docker-compose.yml", docker }, .{ "docker-compose.yaml", docker },
 });
 
 /// The icon for a path; a trailing `/` is a folder.
@@ -69,13 +73,15 @@ pub fn forPath(path: []const u8) Icon {
     if (std.mem.endsWith(u8, path, "/")) return folder;
     const base = std.fs.path.basename(path);
     if (by_name.get(base)) |i| return i;
+    // `Dockerfile.dev`
+    if (std.mem.startsWith(u8, base, "Dockerfile.") or std.mem.startsWith(u8, base, "Containerfile.")) return docker;
     const dot = std.mem.lastIndexOfScalar(u8, base, '.') orelse return file;
     return by_extension.get(base[dot + 1 ..]) orelse file;
 }
 
 /// Every glyph used, for the font atlas.
 pub const codepoints = blk: {
-    const all = [_]Icon{ folder, file, zig, c_lang, cpp, header, rust, python, javascript, typescript, json, markdown, lua, go, html, css, shell, config, git, lock, image, text };
+    const all = [_]Icon{ folder, file, zig, c_lang, cpp, header, rust, python, javascript, typescript, json, markdown, lua, go, html, css, shell, config, git, lock, image, text, docker };
     var out: [all.len]u21 = undefined;
     for (all, 0..) |i, n| out[n] = i.cp;
     const result = out;
@@ -87,4 +93,7 @@ test "icons by extension, name and folder" {
     try std.testing.expectEqual(folder.cp, forPath("src/").cp);
     try std.testing.expectEqual(git.cp, forPath("a/.gitignore").cp);
     try std.testing.expectEqual(file.cp, forPath("weird.xyz").cp);
+    try std.testing.expectEqual(docker.cp, forPath("ops/Dockerfile").cp);
+    try std.testing.expectEqual(docker.cp, forPath("Dockerfile.dev").cp);
+    try std.testing.expectEqual(docker.cp, forPath("app.dockerfile").cp);
 }

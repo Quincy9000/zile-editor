@@ -105,8 +105,12 @@ pub fn register(lang: Language) error{TooManyLanguages}!*Language {
 pub fn forPath(path: []const u8) ?*Language {
     const base = std.fs.path.basename(path);
     // No dot: the whole name (`PKGBUILD`). `.env.local` and the like are
-    // `.env` files too.
-    const ext = if (isEnvFile(path)) "env" else if (std.mem.lastIndexOfScalar(u8, base, '.')) |dot| base[dot + 1 ..] else base;
+    // `.env` files too, `Dockerfile.dev` a Dockerfile.
+    const ext = if (isEnvFile(path))
+        "env"
+    else if (isDockerfileVariant(base))
+        "Dockerfile"
+    else if (std.mem.lastIndexOfScalar(u8, base, '.')) |dot| base[dot + 1 ..] else base;
     // Later entries first: an extension given in the config wins over a
     // built-in language's.
     var i = registry_len;
@@ -122,6 +126,11 @@ pub fn forPath(path: []const u8) ?*Language {
 pub fn isEnvFile(path: []const u8) bool {
     const base = std.fs.path.basename(path);
     return std.mem.eql(u8, base, ".env") or std.mem.startsWith(u8, base, ".env.") or std.mem.endsWith(u8, base, ".env");
+}
+
+/// `Dockerfile.dev`, `Containerfile.prod`: a Dockerfile, whatever follows.
+pub fn isDockerfileVariant(base: []const u8) bool {
+    return std.mem.startsWith(u8, base, "Dockerfile.") or std.mem.startsWith(u8, base, "Containerfile.");
 }
 
 /// The language a `#!` first line names (`#!/bin/bash`,
@@ -247,6 +256,9 @@ pub const InjectionQuery = struct {
     language: ?u32 = null,
     /// Per pattern: the language `#set!` names, if any.
     set_language: []?[]const u8,
+    /// Per pattern: `(#set! injection.separate)`, each match parsed on its
+    /// own (a Dockerfile's `RUN` lines), not all of them as one text.
+    separate: []bool,
     predicates: [][]Predicate,
 
     fn load(lang: *Language) Query.LoadError!*InjectionQuery {
@@ -258,7 +270,7 @@ pub const InjectionQuery = struct {
             return error.QueryCompile;
         };
         const q = try alloc.create(InjectionQuery);
-        q.* = .{ .ts = ts, .set_language = &.{}, .predicates = &.{} };
+        q.* = .{ .ts = ts, .set_language = &.{}, .separate = &.{}, .predicates = &.{} };
         for (0..c.ts_query_capture_count(ts)) |i| {
             var len: u32 = 0;
             const name = c.ts_query_capture_name_for_id(ts, @intCast(i), &len);
@@ -267,9 +279,11 @@ pub const InjectionQuery = struct {
         }
         const patterns = c.ts_query_pattern_count(ts);
         q.set_language = try alloc.alloc(?[]const u8, patterns);
+        q.separate = try alloc.alloc(bool, patterns);
         q.predicates = try alloc.alloc([]Predicate, patterns);
         for (0..patterns) |i| {
-            q.set_language[i] = setLanguage(ts, @intCast(i));
+            q.set_language[i] = setProperty(ts, @intCast(i), "injection.language");
+            q.separate[i] = setProperty(ts, @intCast(i), "injection.separate") != null;
             q.predicates[i] = try parsePredicates(ts, @intCast(i));
         }
         return q;
@@ -282,18 +296,20 @@ pub const InjectionQuery = struct {
         return true;
     }
 
-    /// `(#set! injection.language "html")` in pattern `pattern`.
-    fn setLanguage(ts: *c.TSQuery, pattern: u32) ?[]const u8 {
+    /// `(#set! <key> "value")` in pattern `pattern`: its value, "" when it
+    /// has none (`(#set! injection.separate)`), null when it isn't set.
+    fn setProperty(ts: *c.TSQuery, pattern: u32, key: []const u8) ?[]const u8 {
         var count: u32 = 0;
         const steps_ptr = c.ts_query_predicates_for_pattern(ts, pattern, &count);
         if (count == 0) return null;
         const steps = steps_ptr[0..count];
+        const string = c.TSQueryPredicateStepTypeString;
         var i: usize = 0;
-        while (i + 3 < steps.len) : (i += 1) {
-            if (steps[i].type != c.TSQueryPredicateStepTypeString or steps[i + 1].type != c.TSQueryPredicateStepTypeString or steps[i + 2].type != c.TSQueryPredicateStepTypeString) continue;
+        while (i + 1 < steps.len) : (i += 1) {
+            if (steps[i].type != string or steps[i + 1].type != string) continue;
             if (!std.mem.eql(u8, stringValue(ts, steps[i].value_id), "set!")) continue;
-            if (!std.mem.eql(u8, stringValue(ts, steps[i + 1].value_id), "injection.language")) continue;
-            return stringValue(ts, steps[i + 2].value_id);
+            if (!std.mem.eql(u8, stringValue(ts, steps[i + 1].value_id), key)) continue;
+            return if (i + 2 < steps.len and steps[i + 2].type == string) stringValue(ts, steps[i + 2].value_id) else "";
         }
         return null;
     }

@@ -1,6 +1,6 @@
 .{
     .name = .zile,
-    .version = "0.15.0",
+    .version = "0.16.0",
     .fingerprint = 0x9650de37d0b9eb79,
     .minimum_zig_version = "0.17.0",
     .dependencies = .{
@@ -79,6 +79,10 @@
         .ts_markdown = .{
             .url = "git+https://github.com/tree-sitter-grammars/tree-sitter-markdown?ref=v0.5.4#41ff24a6c775492c543b09228aeb98d1cd2b3a0f",
             .hash = "N-V-__8AAP9XVABr5KsZTXvcDyJk7qu2PQc0r4e1uFczkpyy",
+        },
+        .ts_dockerfile = .{
+            .url = "git+https://github.com/camdencheek/tree-sitter-dockerfile?ref=v0.2.0#971acdd908568b4531b0ba28a445bf0bb720aba5",
+            .hash = "N-V-__8AAPbFBgA_FDZHBliS5m2XqG2FM4A9nOJVQ0FecL61",
         },
     },
     .paths = .{

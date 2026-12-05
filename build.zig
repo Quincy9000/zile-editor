@@ -14,7 +14,7 @@ const grammars = [_]struct {
     /// JavaScript's.
     highlights: []const Query = &.{.{}},
     /// Where other languages are inside this one (markdown's inline text
-    /// and code fences): highlighted by theirs.
+    /// and code fences, a Dockerfile's shell): highlighted by theirs.
     injections: ?Query = null,
 }{
     .{ .name = "zig", .dep = "ts_zig", .extensions = &.{ "zig", "zon" }, .scanner = false, .highlights = &.{ .{}, .{ .path = "queries/zig.scm", .own = true } } },
@@ -37,6 +37,17 @@ const grammars = [_]struct {
     .{ .name = "sql", .dep = "ts_sql", .extensions = &.{ "sql", "psql", "pgsql" }, .scanner = true },
     .{ .name = "html", .dep = "ts_html", .extensions = &.{ "html", "htm" }, .scanner = true, .highlights = &.{ .{}, .{ .path = "queries/html.scm", .own = true } } },
     .{ .name = "css", .dep = "ts_css", .extensions = &.{"css"}, .scanner = true },
+    // `Dockerfile`, `Containerfile`, `app.dockerfile` (`Dockerfile.dev` is
+    // found by its name); the shell after `RUN`, `CMD` and `ENTRYPOINT` is
+    // highlighted as bash.
+    .{
+        .name = "dockerfile",
+        .dep = "ts_dockerfile",
+        .extensions = &.{ "Dockerfile", "Containerfile", "dockerfile", "containerfile" },
+        .scanner = true,
+        .highlights = &.{ .{}, .{ .path = "queries/dockerfile.scm", .own = true } },
+        .injections = .{ .path = "queries/dockerfile-injections.scm", .own = true },
+    },
     // Markdown is two grammars: blocks (headings, lists, code fences), and
     // the text inside them (emphasis, links, code spans), injected.
     .{

@@ -494,7 +494,9 @@ converted within a single line, so the rope needs no UTF-16 bookkeeping.
   (`syntax/highlight.zig`). Later captures override earlier ones. Predicates
   `#eq?`, `#any-of?`, `#match?`, `#lua-match?` (and `not-` forms) are
   supported; their regexes use a small engine (`syntax/Regex.zig`) covering
-  what highlight queries use. Injections (code fences in markdown) come later.
+  what highlight queries use. Injections (markdown's inline text and code
+  fences, a Dockerfile's shell) are parsed in their own language and its
+  highlights go over the host's (`Syntax.parseInjected`).
 - **Previews** parse their text from scratch (up to 256 KB).
 
 ## Languages without recompiling
@@ -594,6 +596,14 @@ functions, blocks and tables.
 `languages.isEnvFile`) use the bash grammar: keys, quoted values, `#`
 comments, `${VAR}`. They're not formatted on save (shfmt would rewrite
 `KEY=a b`) and no language server gets them.
+
+**Dockerfile** (tree-sitter-dockerfile v0.2.0, camdencheek): `Dockerfile`,
+`Containerfile`, `*.dockerfile`, and `Dockerfile.<anything>`
+(`languages.isDockerfileVariant`); `#` comments; `docker-langserver`. zile's
+`queries/dockerfile.scm` adds ARG/ENV/LABEL names, images, stage names, ports
+and flags; `queries/dockerfile-injections.scm` highlights the shell after
+`RUN`/`CMD`/`ENTRYPOINT` and in `RUN` heredocs as bash, each parsed on its own
+(`#set! injection.separate`) so one line's open quote can't colour the next.
 
 **SQL** (tree-sitter-sql, pinned to its `gh-pages` commit: only that branch
 carries the generated parser): `.sql` `.psql` `.pgsql`, `--` comments,
@@ -726,7 +736,7 @@ return with Esc. An answer for text that has since changed is dropped.
 **Servers** (`Lsp.servers`): zls, clangd, rust-analyzer; `vtsls` for
 JavaScript, TypeScript and TSX (one per project for all three; `.jsx` is
 `javascriptreact`, `.tsx` `typescriptreact`); `vscode-html-language-server`;
-`vscode-css-language-server`. A row marked `linter` runs beside a file's main
+`vscode-css-language-server`; `docker-langserver`. A row marked `linter` runs beside a file's main
 server for diagnostics only: `vscode-eslint-language-server`, started only in
 projects with an eslint config at the root (looked for once per project), given
 nvim-lspconfig's settings (flat config when `eslint.config.*` exists); its

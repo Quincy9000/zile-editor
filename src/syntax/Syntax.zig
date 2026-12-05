@@ -265,9 +265,11 @@ pub fn highlight(s: *Syntax, gpa: Allocator, t: *const Text, start: usize, end: 
 
 // ---------------------------------------------------------------------------
 // Injections: languages inside the text (markdown's inline text in its
-// blocks, code fences in their language). Each language found is parsed
-// once over all its ranges (`ts_parser_set_included_ranges`), and its
-// highlights go over the host's. One level deep.
+// blocks, code fences in their language, a Dockerfile's shell). Each
+// language found is parsed once over all its ranges
+// (`ts_parser_set_included_ranges`), or each range on its own where the
+// pattern says `(#set! injection.separate)`, and its highlights go over the
+// host's. One level deep.
 
 pub const Injected = struct { lang: *languages.Language, tree: *c.TSTree };
 
@@ -283,7 +285,7 @@ fn parseInjected(gpa: Allocator, lang: *languages.Language, root: c.TSNode, text
     defer c.ts_query_cursor_delete(cursor);
     c.ts_query_cursor_exec(cursor, q.ts, root);
 
-    const Group = struct { lang: *languages.Language, ranges: std.ArrayList(c.TSRange) = .empty };
+    const Group = struct { lang: *languages.Language, separate: bool, ranges: std.ArrayList(c.TSRange) = .empty };
     var groups: std.ArrayList(Group) = .empty;
     defer {
         for (groups.items) |*g| g.ranges.deinit(gpa);
@@ -305,10 +307,11 @@ fn parseInjected(gpa: Allocator, lang: *languages.Language, root: c.TSNode, text
         const node = content orelse continue;
         const inner = languages.forInjection(name orelse continue) orelse continue;
         if (inner == lang or inner.highlights() == null) continue;
+        const separate = q.separate[m.pattern_index];
         const group = for (groups.items) |*g| {
-            if (g.lang == inner) break g;
+            if (g.lang == inner and g.separate == separate) break g;
         } else blk: {
-            try groups.append(gpa, .{ .lang = inner });
+            try groups.append(gpa, .{ .lang = inner, .separate = separate });
             break :blk &groups.items[groups.items.len - 1];
         };
         try group.ranges.append(gpa, .{
@@ -334,13 +337,20 @@ fn parseInjected(gpa: Allocator, lang: *languages.Language, root: c.TSNode, text
         const parser = c.ts_parser_new() orelse continue;
         defer c.ts_parser_delete(parser);
         if (!c.ts_parser_set_language(parser, g.lang.ts())) continue;
-        if (!c.ts_parser_set_included_ranges(parser, g.ranges.items.ptr, @intCast(kept))) continue;
-        const tree = c.ts_parser_parse_string(parser, null, text.ptr, @intCast(text.len)) orelse continue;
-        out.append(gpa, .{ .lang = g.lang, .tree = tree }) catch |err| {
-            c.ts_tree_delete(tree);
-            return err;
-        };
+        if (g.separate) {
+            for (g.ranges.items[0..kept]) |*r| try parseRanges(gpa, parser, g.lang, r[0..1], text, out);
+        } else try parseRanges(gpa, parser, g.lang, g.ranges.items[0..kept], text, out);
     }
+}
+
+/// `text` parsed as `lang` over `ranges` only, onto `out`.
+fn parseRanges(gpa: Allocator, parser: *c.TSParser, lang: *languages.Language, ranges: []const c.TSRange, text: []const u8, out: *std.ArrayList(Injected)) Allocator.Error!void {
+    if (!c.ts_parser_set_included_ranges(parser, ranges.ptr, @intCast(ranges.len))) return;
+    const tree = c.ts_parser_parse_string(parser, null, text.ptr, @intCast(text.len)) orelse return;
+    out.append(gpa, .{ .lang = lang, .tree = tree }) catch |err| {
+        c.ts_tree_delete(tree);
+        return err;
+    };
 }
 
 fn overlayInjected(list: []const Injected, cursor: *c.TSQueryCursor, text: []const u8, start: usize, end: usize, out: []Style, cancel: ?*const languages.Cancel) void {
@@ -611,6 +621,54 @@ test "markdown: headings, code spans, links, and code fences in their language" 
     try std.testing.expectEqual(.keyword, s.styleAt(at("const"))); // zig, in the fence
     try std.testing.expectEqual(.number, s.styleAt(at("1;")));
     try std.testing.expectEqual(.none, s.styleAt(at("Some")));
+}
+
+test "Dockerfile: by name, instructions, and each RUN's shell highlighted as bash" {
+    const gpa = std.testing.allocator;
+    for ([_][]const u8{ "Dockerfile", "ops/Containerfile", "Dockerfile.dev", "app.dockerfile", "dockerfile" }) |p|
+        try std.testing.expectEqualStrings("dockerfile", forPath(p).?.lang.name);
+    try std.testing.expect(forPath("Dockerfiles.md").?.lang != forPath("Dockerfile").?.lang);
+    const src =
+        \\# build stage
+        \\ARG VERSION=1.0
+        \\FROM golang:1.22 AS build
+        \\ENV CGO_ENABLED=0
+        \\RUN --mount=type=cache,target=/root/.cache go build -o /app && \
+        \\    echo "done"
+        \\RUN echo "open
+        \\RUN true && make
+        \\RUN <<EOS
+        \\apt-get update
+        \\EOS
+        \\EXPOSE 8080/tcp
+        \\CMD ["/app"]
+        \\
+    ;
+    var t = try Text.init(gpa, src);
+    defer t.deinit(gpa);
+    var s = forPath("Dockerfile").?;
+    defer s.deinit(gpa);
+    s.update(&t);
+    try s.highlight(gpa, &t, 0, t.len());
+    const at = struct {
+        fn f(needle: []const u8) usize {
+            return std.mem.indexOf(u8, src, needle).?;
+        }
+    }.f;
+    try std.testing.expectEqual(.comment, s.styleAt(0));
+    try std.testing.expectEqual(.keyword, s.styleAt(at("ARG")));
+    try std.testing.expectEqual(.property, s.styleAt(at("VERSION")));
+    try std.testing.expectEqual(.type, s.styleAt(at("golang")));
+    try std.testing.expectEqual(.label, s.styleAt(at("build\n")));
+    try std.testing.expectEqual(.property, s.styleAt(at("CGO_ENABLED")));
+    try std.testing.expectEqual(.attribute, s.styleAt(at("--mount")));
+    try std.testing.expectEqual(.function, s.styleAt(at("go build"))); // bash
+    try std.testing.expectEqual(.string, s.styleAt(at("\"done\"")));
+    // Each RUN parsed on its own: one's open quote doesn't run into the next.
+    try std.testing.expectEqual(.function, s.styleAt(at("make")));
+    try std.testing.expectEqual(.function, s.styleAt(at("apt-get"))); // a RUN heredoc
+    try std.testing.expectEqual(.number, s.styleAt(at("8080")));
+    try std.testing.expectEqual(.string, s.styleAt(at("\"/app\"")));
 }
 
 test "Zig: f80 is a builtin type like f64 (the grammar's list leaves it out)" {
