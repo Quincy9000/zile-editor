@@ -17,7 +17,7 @@ const completion_ops = @import("../editor/completion_ops.zig");
 const lsp_ops = @import("../editor/lsp_ops.zig");
 const state_files = @import("../editor/state_files.zig");
 const formatting = @import("../editor/formatting.zig");
-const ZigCheck = @import("../ZigCheck.zig");
+const ZigCheck = @import("../lsp/ZigCheck.zig");
 const Editor = @import("../Editor.zig");
 const LineHint = Editor.LineHint;
 const max_line_hints = Editor.max_line_hints;
@@ -38,12 +38,12 @@ test "a language server that exits is restarted a few times, then left" {
     defer ed.deinit();
     for (0..lsp_ops.max_lsp_restarts) |n| {
         lsp_ops.serverExited(&ed, 0);
-        try testing.expect(!ed.lsp_failed[0]);
-        try testing.expectEqual(n + 1, ed.lsp_restarts[0]);
+        try testing.expect(!ed.lsp_health.failed[0]);
+        try testing.expectEqual(n + 1, ed.lsp_health.restarts[0]);
         try testing.expect(std.mem.endsWith(u8, ed.toasts.items[ed.toasts.items.len - 1].text(), "(restarting)"));
     }
     lsp_ops.serverExited(&ed, 0);
-    try testing.expect(ed.lsp_failed[0]);
+    try testing.expect(ed.lsp_health.failed[0]);
     try testing.expect(std.mem.indexOf(u8, ed.toasts.items[ed.toasts.items.len - 1].text(), "not restarting") != null);
 }
 

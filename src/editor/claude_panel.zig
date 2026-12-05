@@ -10,7 +10,7 @@ const Git = @import("../git/Git.zig");
 const Lsp = @import("../lsp/Lsp.zig");
 const Claude = @import("../ai/Claude.zig");
 const Syntax = @import("../syntax/Syntax.zig");
-const Windows = @import("../Windows.zig");
+const Windows = @import("../core/Windows.zig");
 const Terminal = @import("../terminal/Terminal.zig");
 const formatting = @import("formatting.zig");
 const notifications = @import("notifications.zig");
@@ -153,9 +153,9 @@ pub fn closeProposal(ed: *Editor, b: *Buffer, path: []const u8) void {
     var still_open = false;
     for (ed.buffers.items) |o| still_open = still_open or o == b;
     if (!still_open) return;
-    if (ed.buffer == b) ed.openFile(path) catch {};
+    if (ed.buffer == b) ed.openFile(path) catch |err| ed.failed("open the file", err);
     b.modified = false;
-    ed.killBuffer(b) catch {};
+    ed.killBuffer(b) catch |err| ed.failed("close the proposal", err);
 }
 
 /// The open buffer for `path` (absolute or relative), if any.
@@ -303,7 +303,7 @@ pub fn claudeTarget(ed: *Editor) !?ClaudeTarget {
 /// in the code); Esc is normal mode, and there closes it. Opened on a
 /// selection, the message starts with those lines (`@path#L3-9`).
 pub fn claudeAskPrompt(ed: *Editor) !void {
-    if (ed.cmd_float != null) return;
+    if (ed.cmd.window != null) return;
     if (ed.claude_ask) |a| ed.gpa.free(a.path);
     ed.claude_ask = null;
     if (ed.mode == .visual) {
@@ -320,7 +320,7 @@ pub fn claudeAskPrompt(ed: *Editor) !void {
 /// The box, started with `text` (a slash command taken from the picker),
 /// to go on typing after it.
 pub fn claudeAskWith(ed: *Editor, text: []const u8) !void {
-    if (ed.cmd_float != null) run_popup.closeCommandEditor(ed);
+    if (ed.cmd.window != null) run_popup.closeCommandEditor(ed);
     if (ed.claude_ask) |a| ed.gpa.free(a.path);
     ed.claude_ask = null;
     try run_popup.editCommand(ed, text, .claude, null);

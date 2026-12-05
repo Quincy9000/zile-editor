@@ -6,6 +6,7 @@ const glfw = @import("input/glfw.zig");
 const Font = @import("ui/Font.zig");
 const Theme = @import("ui/Theme.zig");
 const render = @import("ui/render.zig");
+const pointer = @import("ui/pointer.zig");
 const keys = @import("input/keys.zig");
 const Tui = @import("tui/Tui.zig");
 const config = @import("config/config.zig");
@@ -112,10 +113,11 @@ pub fn main(init: std.process.Init) !void {
         };
     }
     const args = try parseArgs(init);
-    // Terminal mode: our own screen first thing, before loading anything.
-    const env0 = init.environ_map;
-    const tui_mode = args.tui or (env0.get("DISPLAY") == null and env0.get("WAYLAND_DISPLAY") == null);
-    const early = tui_mode and init.environ_map.get("ZILE_TEST_KEYS") == null and Tui.enterEarly();
+    // Terminal mode when asked, or when there is no display to open a window
+    // on: our own screen first thing, before loading anything.
+    const env = init.environ_map;
+    const tui_mode = args.tui or (env.get("DISPLAY") == null and env.get("WAYLAND_DISPLAY") == null);
+    const early = tui_mode and env.get("ZILE_TEST_KEYS") == null and Tui.enterEarly();
     errdefer if (early) Tui.leaveEarly();
     // Languages from the config, before any file opens.
     const config_report = config.load(io);
@@ -140,21 +142,23 @@ pub fn main(init: std.process.Init) !void {
     for (config_report.problems) |p| notifications.notify(&ed, .err, "{s}", .{p});
     for (loaded.problems) |p| notifications.notify(&ed, .err, "{s}", .{p});
     for (settings.apply(&ed, &loaded.settings)) |p| notifications.notify(&ed, .err, "{s}", .{p});
-    ed.theme_names = &Theme.names;
+    ed.theme.names = &Theme.names;
     state_files.loadTheme(&ed);
     if (args.file) |path| ed.openArg(path);
     // No file: the start screen (not under scripted keys, which expect to
     // begin in normal mode).
-    if (args.file == null and test_keys == null) state_files.openStarter(&ed) catch {};
+    if (args.file == null and test_keys == null) state_files.openStarter(&ed) catch |err| ed.failed("show the start menu", err);
 
-    var theme = Theme.get(ed.theme_index);
-    syncTerminalColors(&ed, theme);
+    syncTerminalColors(&ed, Theme.get(ed.theme.index));
 
-    // Terminal mode when asked, or when there is no display to open a window on.
-    const env = init.environ_map;
-    const no_display = env.get("DISPLAY") == null and env.get("WAYLAND_DISPLAY") == null;
-    if (args.tui or no_display) return runTui(gpa, io, &ed, test_keys, test_screenshot);
+    if (tui_mode) return runTui(gpa, io, &ed, test_keys, test_screenshot);
+    return runWindow(gpa, io, &ed, args, &loaded.settings, test_keys, test_screenshot);
+}
 
+/// The window (raylib): opened, given its font, and drawn frame by frame
+/// until zile quits. Falls back to the terminal when no window opens.
+fn runWindow(gpa: std.mem.Allocator, io: std.Io, ed: *Editor, args: Args, loaded: *const settings.Settings, test_keys: ?[]const u8, test_screenshot: ?[]const u8) !void {
+    var theme = Theme.get(ed.theme.index);
     // raylib warns about every oversized box-drawing glyph; only show errors.
     rl.SetTraceLogLevel(rl.LOG_ERROR);
     // A screenshot run must not take the keyboard from whoever is typing.
@@ -164,7 +168,7 @@ pub fn main(init: std.process.Init) !void {
     rl.InitWindow(1100, 720, "zile");
     // No window after all (no X11/GL libraries, a display we can't reach):
     // the terminal still works.
-    if (!rl.IsWindowReady()) return runTui(gpa, io, &ed, test_keys, test_screenshot);
+    if (!rl.IsWindowReady()) return runTui(gpa, io, ed, test_keys, test_screenshot);
     defer rl.CloseWindow();
     // raylib closes the window on Esc by default; Esc is a mode key here.
     rl.SetExitKey(rl.KEY_NULL);
@@ -178,11 +182,11 @@ pub fn main(init: std.process.Init) !void {
     // The font: the one asked for on the command line, else the settings',
     // else the system's monospace font.
     var font_problem: ?[]const u8 = null;
-    const font_file: ?[]u8 = if (args.font == null) (if (loaded.settings.fontfamily) |family| settings.fontFile(gpa, io, family, &font_problem) else null) else null;
+    const font_file: ?[]u8 = if (args.font == null) (if (loaded.fontfamily) |family| settings.fontFile(gpa, io, family, &font_problem) else null) else null;
     defer if (font_file) |f| gpa.free(f);
-    if (font_problem) |p| notifications.notify(&ed, .err, "{s}", .{p});
+    if (font_problem) |p| notifications.notify(ed, .err, "{s}", .{p});
     const font_path: ?[]const u8 = args.font orelse font_file;
-    const font_size = std.math.clamp(args.font_size orelse loaded.settings.fontsize orelse default_font_size, min_font_size, max_font_size);
+    const font_size = std.math.clamp(args.font_size orelse loaded.fontsize orelse default_font_size, min_font_size, max_font_size);
     var font = try Font.load(gpa, io, font_path, font_size);
     defer font.deinit();
     // Without a Nerd Font the icons would be boxes.
@@ -191,7 +195,7 @@ pub fn main(init: std.process.Init) !void {
     if (test_screenshot != null) ed.options.smooth_scroll = false;
 
     // Size the view before scripted keys so scrolling behaves like the real window.
-    _ = render.prepare(&ed, &font, rl.GetScreenWidth(), rl.GetScreenHeight());
+    _ = render.prepare(ed, &font, rl.GetScreenWidth(), rl.GetScreenHeight());
     // Scripted keys: "<Wait>" splits them into segments fed ~0.75s apart, so
     // async results (language server, pickers) can arrive in between.
     var script = std.mem.splitSequence(u8, test_keys orelse "", "<Wait>");
@@ -205,7 +209,7 @@ pub fn main(init: std.process.Init) !void {
     while (!rl.WindowShouldClose() and !ed.should_quit) : (frame += 1) {
         // Autosave: modified files are written when zile loses focus.
         const now_focused = rl.IsWindowFocused();
-        if (focused and !now_focused) state_files.focusLost(&ed);
+        if (focused and !now_focused) state_files.focusLost(ed);
         focused = now_focused;
         if (frame == next_segment_frame and screenshot_frame == null) {
             if (script.next()) |segment| {
@@ -215,26 +219,26 @@ pub fn main(init: std.process.Init) !void {
         }
         while (glfw.next()) |ev| {
             // Zoom works everywhere (pickers, terminals): the usual app keys.
-            if (zoomKey(&ed, ev)) continue;
+            if (zoomKey(ed, ev)) continue;
             ed.handleKey(ev);
         }
         ed.tick();
-        applyZoom(&ed, gpa, io, &font, font_path, font_size);
-        if (theme != Theme.get(ed.theme_index)) {
-            theme = Theme.get(ed.theme_index);
-            syncTerminalColors(&ed, theme);
+        applyZoom(ed, gpa, io, &font, font_path, font_size);
+        if (theme != Theme.get(ed.theme.index)) {
+            theme = Theme.get(ed.theme.index);
+            syncTerminalColors(ed, theme);
         }
 
-        handleMouse(&ed, &font);
+        handleMouse(ed, &font);
         // After everything that scrolls this frame (keys and the wheel): a
         // scroll the glide hasn't taken in yet would show for one frame as
         // a jump ahead and back.
-        smooth_scrolling.animate(&ed, rl.GetFrameTime());
-        const l = render.prepare(&ed, &font, rl.GetScreenWidth(), rl.GetScreenHeight());
-        title.update(&ed);
+        smooth_scrolling.animate(ed, rl.GetFrameTime());
+        const l = render.prepare(ed, &font, rl.GetScreenWidth(), rl.GetScreenHeight());
+        title.update(ed);
 
         rl.BeginDrawing();
-        render.draw(&ed, &font, theme, l);
+        render.draw(ed, &font, theme, l);
         if (test_screenshot) |path| {
             // A few frames let the window settle and pickers fill.
             if (screenshot_frame == frame) {
@@ -249,7 +253,7 @@ pub fn main(init: std.process.Init) !void {
         }
         // Something is still moving (a gliding scroll, a fading toast):
         // draw the next frame without waiting for input.
-        if (notifications.wantsFrames(&ed)) glfw.wake();
+        if (notifications.wantsFrames(ed)) glfw.wake();
         rl.EndDrawing();
     }
 }
@@ -283,8 +287,6 @@ fn clipboardSet(gpa: std.mem.Allocator, text: []const u8) void {
     rl.SetClipboardText(z.ptr);
 }
 
-/// The wheel scrolls the window under the pointer; a click focuses that
-/// window and moves the cursor there.
 /// Ctrl+= / Ctrl+- / Ctrl+0: zoom. True when the key was one of them.
 fn zoomKey(ed: *Editor, ev: keys.KeyEvent) bool {
     if (!ev.mods.ctrl or ev.mods.alt or ev.key != .codepoint) return false;
@@ -329,6 +331,8 @@ fn wheelLines(wheel: f32) isize {
     return @intFromFloat(whole);
 }
 
+/// The wheel scrolls the window under the pointer; a click focuses that
+/// window and moves the cursor there.
 fn handleMouse(ed: *Editor, font: *const Font) void {
     const pos = rl.GetMousePosition();
     const wheel = glfw.takeWheel();
@@ -346,8 +350,7 @@ fn handleMouse(ed: *Editor, font: *const Font) void {
         .taken => return,
         .passed => {},
         .text => |w| {
-            const l = render.layoutFor(ed, font, w);
-            if (l.cellAt(font, pos.x - l.x0, pos.y - l.y0)) |cell| row_model.mousePress(ed, cell.row, cell.col, n_clicks);
+            pointer.pressText(ed, font, render.layoutFor(ed, font, w), pos.x, pos.y, n_clicks);
             return;
         },
     };
@@ -357,8 +360,7 @@ fn handleMouse(ed: *Editor, font: *const Font) void {
         if (rl.IsMouseButtonReleased(rl.MOUSE_BUTTON_LEFT) or !rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT)) {
             row_model.mouseRelease(ed);
         } else if (rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT)) {
-            const l = render.layoutFor(ed, font, ed.window);
-            if (l.cellAt(font, pos.x - l.x0, pos.y - l.y0)) |cell| row_model.mouseDrag(ed, cell.row, cell.col);
+            pointer.dragText(ed, font, pos.x, pos.y);
         }
     }
     if (wheel == 0 and !clicked) return;
@@ -366,7 +368,7 @@ fn handleMouse(ed: *Editor, font: *const Font) void {
     // A picker, or a bottom panel under the pointer, takes the wheel.
     if (wheel != 0 and !clicked and picker_ops.wheel(ed, pos.x, pos.y, lines)) return;
     // The command editor keeps focus while it is open.
-    if (ed.cmd_float != null) {
+    if (ed.cmd.window != null) {
         if (lines != 0) ed.scrollLines(lines);
         return;
     }
@@ -384,8 +386,7 @@ fn handleMouse(ed: *Editor, font: *const Font) void {
     // Editor windows take the wheel as it is, fractions and all.
     smooth_scrolling.scrollSmooth(ed, -wheel * 3);
     if (clicked) {
-        const l = render.windowLayout(ed, font, w);
-        if (l.cellAt(font, pos.x - l.x0, pos.y - l.y0)) |cell| row_model.mousePress(ed, cell.row, cell.col, n_clicks);
+        pointer.pressText(ed, font, render.windowLayout(ed, font, w), pos.x, pos.y, n_clicks);
     }
 }
 
@@ -416,23 +417,7 @@ fn borderMouse(ed: *Editor, pos: rl.Vector2, clicked: bool) bool {
     return busy or (clicked and borders.borderPress(ed, pos.x, pos.y, slop));
 }
 
-/// Double and triple clicks: presses on the same cell close together.
-pub const ClickCounter = struct {
-    last_time: f64 = -10,
-    row: usize = 0,
-    col: usize = 0,
-    n: u8 = 0,
-
-    pub fn count(c: *ClickCounter, row: usize, col: usize, now: f64) u8 {
-        const again = now - c.last_time < 0.4 and row == c.row and col == c.col;
-        c.n = if (again) @min(c.n + 1, 3) else 1;
-        c.last_time = now;
-        c.row = row;
-        c.col = col;
-        return c.n;
-    }
-};
-var clicks: ClickCounter = .{};
+var clicks: pointer.ClickCounter = .{};
 
 /// Keeps the window title in sync without calling into GLFW every frame.
 const TitleCache = struct {

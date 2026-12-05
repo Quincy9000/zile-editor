@@ -52,19 +52,19 @@ test "SQL results: a statement's rows in a grid (vim keys: cells, blocks, rows, 
     defer ed.deinit();
     const S = struct {
         fn finish(e: *Editor) void {
-            e.sql_results.?.wait();
+            e.db.results.?.wait();
             e.tick();
         }
     };
     try run_popup.startSqlStatement(&ed, db, "select * from users", db);
     S.finish(&ed);
-    const g = &(ed.grid orelse return error.TestUnexpectedResult);
+    const g = &(ed.db.grid orelse return error.TestUnexpectedResult);
     try testing.expectEqual(2, g.rows.len);
     // The grid has the keys: `l` is a cell to the right, not the code's.
     try ed.feed("ly");
     try testing.expectEqualStrings("a@x.io", ed.registers.get(null).?.text);
     try ed.feed("w");
-    try testing.expectEqualStrings("two\nlines", ed.grid.?.cell(ed.grid.?.row, ed.grid.?.col));
+    try testing.expectEqualStrings("two\nlines", ed.db.grid.?.cell(ed.db.grid.?.row, ed.db.grid.?.col));
     try ed.feed("y");
     try testing.expectEqualStrings("two\nlines", ed.registers.get(null).?.text);
     // Two rows.
@@ -72,28 +72,28 @@ test "SQL results: a statement's rows in a grid (vim keys: cells, blocks, rows, 
     try testing.expectEqualStrings("1\ta@x.io\ttwo\nlines\n2\tb@x.io\thas, a comma", ed.registers.get(null).?.text);
     // A search lands on its cell.
     try ed.feed("gg0/comma<CR>");
-    try testing.expectEqual(1, ed.grid.?.row);
-    try testing.expectEqual(2, ed.grid.?.col);
+    try testing.expectEqual(1, ed.db.grid.?.row);
+    try testing.expectEqual(2, ed.db.grid.?.col);
     try testing.expectEqual(0, ed.cursorLine()); // the code didn't move
     // `o`: as a table in a buffer.
     try ed.feed("o");
-    try testing.expect(ed.grid == null and ed.buffer.no_wrap);
+    try testing.expect(ed.db.grid == null and ed.buffer.no_wrap);
     try testing.expectEqualStrings("id │ email  │ note", ed.text().lineSlice(0));
     try testing.expectEqualStrings("2  │ b@x.io │ has, a comma", ed.text().lineSlice(3));
     // Back, and Esc closes it.
     try sql_ops.showSqlResults(&ed);
-    try testing.expect(ed.grid != null);
+    try testing.expect(ed.db.grid != null);
     try ed.feed("<Esc>");
-    try testing.expect(ed.grid == null);
+    try testing.expect(ed.db.grid == null);
 
     // No rows back, and an error (the database's words, at the cursor).
     try run_popup.startSqlStatement(&ed, db, "update users set note = '' where id = 9", db);
     S.finish(&ed);
-    try testing.expect(ed.grid == null);
+    try testing.expect(ed.db.grid == null);
     try testing.expectEqualStrings("ran: no rows came back", ed.message.buf[0..ed.message.len]);
     try run_popup.startSqlStatement(&ed, db, "select * from nope", db);
     S.finish(&ed);
-    try testing.expect(ed.grid == null);
+    try testing.expect(ed.db.grid == null);
     try testing.expect(std.mem.indexOf(u8, ed.hover.?, "no such table: nope") != null);
 }
 
@@ -117,8 +117,8 @@ test "SQL completion: tables and columns from the database, after an alias its c
     defer ed.deinit();
     try ed.openFile(path);
     ed.tick();
-    ed.sql_schema.?.wait();
-    try testing.expectEqual(2, ed.sql_schema.?.tables.len);
+    ed.db.schema.?.wait();
+    try testing.expectEqual(2, ed.db.schema.?.tables.len);
     try ed.feed("iselect  from users u;<Esc>0f a"); // between `select` and `from`
     try ed.feed("u.");
     const c = completion_ops.completionShown(&ed).?;

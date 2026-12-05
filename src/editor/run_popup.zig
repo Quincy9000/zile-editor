@@ -7,14 +7,15 @@ const motions = @import("../core/motions.zig");
 const keys = @import("../input/keys.zig");
 const KeyEvent = keys.KeyEvent;
 const sources = @import("../picker/sources.zig");
-const sql = @import("../sql.zig");
-const Windows = @import("../Windows.zig");
+const sql = @import("../sql/sql.zig");
+const Windows = @import("../core/Windows.zig");
 const Project = @import("../core/Project.zig");
 const Terminal = @import("../terminal/Terminal.zig");
 const Pty = @import("../terminal/Pty.zig");
 const RunMemory = @import("../terminal/RunMemory.zig");
-const Debugger = @import("../Debugger.zig");
-const debugging = @import("../debugging.zig");
+const Debugger = @import("../debug/Debugger.zig");
+const debug_plan = @import("../debug/plan.zig");
+const debugging = @import("../debug/debugging.zig");
 const run_errors_mod = @import("../terminal/errors.zig");
 const formatting = @import("formatting.zig");
 const completion_ops = @import("completion_ops.zig");
@@ -30,12 +31,18 @@ const git_ops = @import("git_ops.zig");
 const after_typing = @import("after_typing.zig");
 const sql_ops = @import("sql_ops.zig");
 const lsp_ops = @import("lsp_ops.zig");
-const CommandPurpose = Editor.CommandPurpose;
 const PromptKind = Editor.PromptKind;
 
 /// Starts `argv` in a terminal, in the current project's root.
 /// Build files that mark the folder a command should run in.
 pub const run_markers = Project.markers ++ [_][]const u8{ "makefile", "GNUmakefile" };
+const claude_inline = @import("claude_inline.zig");
+
+/// `run`: it runs. `runner`: it runs as a runner command (remembered).
+/// `debug`: it runs under gdb, and is what its runner command debugs as.
+/// `prompt`: a boxed prompt's answer (a file's new name, a commit
+/// message), the prompt parked in `cmd.prompt` meanwhile.
+pub const CommandPurpose = enum { run, runner, debug, claude, claude_inline, prompt };
 
 /// Where commands (the runner, shells) start: the folder of the code you
 /// are in. From the current file's folder up to its project's root, the
@@ -97,13 +104,13 @@ pub fn popupTerminal(ed: *Editor) ?*Terminal {
 /// The popup shows the run with the shell under it (a run started with a
 /// terminal, the shell still there).
 pub fn splitShown(ed: *const Editor) bool {
-    return ed.popup == .run and ed.run_split and ed.shell != null and ed.run != null;
+    return ed.popup == .run and ed.runner.split and ed.shell != null and ed.run != null;
 }
 
 /// The terminal the popup's keys go to: in the split, the pane that has
 /// them.
 pub fn keyTerminal(ed: *Editor) ?*Terminal {
-    if (splitShown(ed) and ed.split_keys_shell) return ed.shell;
+    if (splitShown(ed) and ed.runner.split_keys_shell) return ed.shell;
     return popupTerminal(ed);
 }
 
@@ -113,8 +120,8 @@ pub fn runWithShell(ed: *Editor, command: []const u8) !void {
     if (std.mem.trim(u8, command, " \t").len == 0) return;
     if (ed.shell == null) ed.shell = try spawnTerminal(ed, &.{Pty.userShell()});
     try runFromRunner(ed, command);
-    ed.run_split = true;
-    ed.split_keys_shell = true;
+    ed.runner.split = true;
+    ed.runner.split_keys_shell = true;
 }
 
 /// `SPC r t` / <C-\>: shows or hides the shell (started on first use).
@@ -201,7 +208,7 @@ pub fn popupKey(ed: *Editor, ev: KeyEvent) bool {
         // A terminal window (the Claude panel) has the keyboard, unless a
         // picker or a prompt opened over it (the leader menu from its normal
         // mode): their keys are theirs.
-        const over = ed.picker != null or ed.search_prompt != null or ed.cmd_float != null;
+        const over = ed.picker != null or ed.search_prompt != null or ed.cmd.window != null;
         if (ed.window.term) |t| if (!over) {
             // Normal mode: SPC and what follows go to the keymap; i/a type
             // again, j/k and Ctrl-d/u scroll, Esc, Ctrl-w and Ctrl-\ go back
@@ -250,7 +257,7 @@ pub fn popupKey(ed: *Editor, ev: KeyEvent) bool {
     };
     // A run with the shell under it: Ctrl-\ gives the keys to the other.
     if (splitShown(ed) and isCtrlBackslash(ev)) {
-        ed.split_keys_shell = !ed.split_keys_shell;
+        ed.runner.split_keys_shell = !ed.runner.split_keys_shell;
         return true;
     }
     const t = keyTerminal(ed) orelse shown;
@@ -274,7 +281,7 @@ pub fn popupKey(ed: *Editor, ev: KeyEvent) bool {
         return true;
     }
     if (ed.popup == .run and !in_shell and ed.dbg.session != null and ev.mods.ctrl and !ev.mods.alt and ev.key == .codepoint and ev.key.codepoint == 'c') {
-        if (ed.dbg.session) |d| d.pause() catch {};
+        if (ed.dbg.session) |d| d.pause() catch |err| ed.failed("pause the program", err);
         return true;
     }
     if (!t.isRunning()) {
@@ -326,7 +333,7 @@ pub fn openCommandEditor(ed: *Editor) !void {
 /// The command editor on `cmd` (normal mode, to change it with vim's keys;
 /// empty: insert mode). Enter does what `purpose` says.
 pub fn editCommand(ed: *Editor, cmd: []const u8, purpose: CommandPurpose, from: ?[]const u8) !void {
-    if (ed.cmd_float != null) return;
+    if (ed.cmd.window != null) return;
     const from_owned: ?[]u8 = if (from) |f| try ed.gpa.dupe(u8, f) else null;
     errdefer if (from_owned) |f| ed.gpa.free(f);
     const b = try ed.gpa.create(Buffer);
@@ -336,11 +343,11 @@ pub fn editCommand(ed: *Editor, cmd: []const u8, purpose: CommandPurpose, from: 
     try b.text.insert(ed.gpa, 0, cmd);
     const w = try ed.gpa.create(Windows.Window);
     w.* = .{ .buffer = b, .view = .{ .rows = ed.view.rows, .cols = ed.view.cols }, .node = undefined };
-    ed.cmd_float = w;
-    ed.cmd_return = ed.window;
-    ed.cmd_purpose = purpose;
-    if (ed.cmd_from) |old| ed.gpa.free(old);
-    ed.cmd_from = from_owned;
+    ed.cmd.window = w;
+    ed.cmd.return_to = ed.window;
+    ed.cmd.purpose = purpose;
+    if (ed.cmd.from) |old| ed.gpa.free(old);
+    ed.cmd.from = from_owned;
     // Keys are the editor's now, not a finished run's popup's.
     ed.popup = null;
     window_ops.focusWindow(ed, w);
@@ -355,16 +362,16 @@ pub fn commandEditorText(ed: *Editor) ![]u8 {
 
 /// Closes the command editor, back to the window it was opened from.
 pub fn closeCommandEditor(ed: *Editor) void {
-    const w = ed.cmd_float orelse return;
+    const w = ed.cmd.window orelse return;
     if (ed.mode != .normal) ed.setMode(.normal);
     ed.cursors.clearRetainingCapacity();
-    const back = ed.cmd_return.?;
+    const back = ed.cmd.return_to.?;
     window_ops.focusWindow(ed, back);
     if (ed.held_visual) |h| {
         ed.held_visual = null;
         if (h.window == back) {
             ed.mode = .visual;
-            ed.visual_line = h.line;
+            ed.visual.line = h.line;
         }
     }
     // Its own text only: never a buffer of the list that ended up in it.
@@ -374,9 +381,9 @@ pub fn closeCommandEditor(ed: *Editor) void {
         ed.gpa.destroy(w.buffer);
     }
     ed.gpa.destroy(w);
-    ed.cmd_float = null;
-    ed.cmd_return = null;
-    ed.cmd_purpose = .run;
+    ed.cmd.window = null;
+    ed.cmd.return_to = null;
+    ed.cmd.purpose = .run;
     // A prompt answered here, closed without Enter: given up.
     prompts.cancelParked(ed);
 }
@@ -384,9 +391,9 @@ pub fn closeCommandEditor(ed: *Editor) void {
 /// A one-line prompt's window stays one line: lines pasted or put into it
 /// are joined with spaces.
 pub fn keepPromptOneLine(ed: *Editor) void {
-    const w = ed.cmd_float orelse return;
+    const w = ed.cmd.window orelse return;
     if (ed.window != w) return;
-    const sp = ed.cmd_prompt orelse return;
+    const sp = ed.cmd.prompt orelse return;
     if (!sp.kind.oneLine()) return;
     const t = ed.text();
     const all = t.slice(0, t.len());
@@ -402,29 +409,29 @@ pub fn keepPromptOneLine(ed: *Editor) void {
 
 /// In the command editor's normal mode: <CR> runs, <Esc> cancels.
 pub fn cmdFloatKey(ed: *Editor, ev: KeyEvent) bool {
-    if (ed.cmd_float == null or ed.window != ed.cmd_float.?) return false;
+    if (ed.cmd.window == null or ed.window != ed.cmd.window.?) return false;
     // Telling Claude: Enter sends while typing too (Shift- or Alt-Enter is
     // a new line; Enter still takes a completion that is showing).
     // A `/` first in the box: Claude's slash commands, to pick from.
-    if (ed.cmd_purpose == .claude and ed.mode == .insert and ed.pending_len == 0 and ed.text().len() == 0 and
+    if (ed.cmd.purpose == .claude and ed.mode == .insert and ed.pending_len == 0 and ed.text().len() == 0 and
         ev.key == .codepoint and ev.key.codepoint == '/' and !ev.mods.ctrl and !ev.mods.alt)
     {
         const claude_chat = @import("claude_chat.zig");
         const known = if (ed.chat) |c| c.commands.len > 0 else false;
         if (known) {
             closeCommandEditor(ed);
-            claude_chat.menu(ed, .commands) catch {};
+            claude_chat.menu(ed, .commands) catch |err| ed.failed("list Claude's commands", err);
             return true;
         }
     }
     // A one-line prompt (a name, a path): Enter answers while typing too.
-    const one_line_prompt = if (ed.cmd_prompt) |sp| sp.kind.oneLine() else false;
+    const one_line_prompt = if (ed.cmd.prompt) |sp| sp.kind.oneLine() else false;
     if (one_line_prompt and ed.mode == .insert and ed.pending_len == 0 and
         ev.key == .special and ev.key.special == .enter and !ev.mods.any())
     {
         if (completion_ops.completionShown(ed) != null) return false;
         ed.setMode(.normal);
-    } else if ((ed.cmd_purpose == .claude or ed.cmd_purpose == .claude_inline) and ed.mode == .insert and ed.pending_len == 0 and
+    } else if ((ed.cmd.purpose == .claude or ed.cmd.purpose == .claude_inline) and ed.mode == .insert and ed.pending_len == 0 and
         ev.key == .special and ev.key.special == .enter and !ev.mods.ctrl)
     {
         if (ev.mods.shift or ev.mods.alt) {
@@ -441,13 +448,13 @@ pub fn cmdFloatKey(ed: *Editor, ev: KeyEvent) bool {
         .enter => {
             const cmd = commandEditorText(ed) catch return true;
             defer ed.gpa.free(cmd);
-            const purpose = ed.cmd_purpose;
-            const from = ed.cmd_from;
-            ed.cmd_from = null;
+            const purpose = ed.cmd.purpose;
+            const from = ed.cmd.from;
+            ed.cmd.from = null;
             defer if (from) |f| ed.gpa.free(f);
             // A prompt's answer (empty too: the prompt says what that means).
-            const parked = ed.cmd_prompt;
-            ed.cmd_prompt = null;
+            const parked = ed.cmd.prompt;
+            ed.cmd.prompt = null;
             closeCommandEditor(ed);
             if (parked) |sp| {
                 prompts.answerParked(ed, sp, cmd) catch |err| ed.setMessage(.err, "{s}", .{@errorName(err)});
@@ -492,7 +499,7 @@ pub fn runnerHistory(ed: *Editor) ![][]u8 {
 pub fn runFromRunner(ed: *Editor, command: []const u8) !void {
     const cmd = std.mem.trim(u8, command, " \t");
     if (cmd.len == 0) return;
-    ed.run_split = false; // (`runWithShell` sets it after)
+    ed.runner.split = false; // (`runWithShell` sets it after)
     if (runMemoryPath(ed)) |path| {
         const key = try runKey(ed);
         defer ed.gpa.free(key);
@@ -505,7 +512,7 @@ pub fn runFromRunner(ed: *Editor, command: []const u8) !void {
 /// and gdb can run it; else as usual.
 pub fn runOrDebug(ed: *Editor, cmd: []const u8) !void {
     if (!debugging.hasBreakpoints(ed) or !sources.onPath(ed.io, "gdb")) return startRun(ed, cmd);
-    switch (try Debugger.plan(ed.gpa, cmd)) {
+    switch (try debug_plan.plan(ed.gpa, cmd)) {
         .plan => |p| p.deinit(ed.gpa),
         .unsupported => |why| {
             try startRun(ed, cmd);
@@ -538,8 +545,8 @@ pub fn shellPrompt(ed: *Editor) !void {
 }
 
 pub fn runMemoryPath(ed: *Editor) ?[]const u8 {
-    if (ed.run_memory_path == null) ed.run_memory_path = RunMemory.defaultPath(ed.gpa);
-    return ed.run_memory_path;
+    if (ed.runner.memory_path == null) ed.runner.memory_path = RunMemory.defaultPath(ed.gpa);
+    return ed.runner.memory_path;
 }
 
 /// What the runner's history is kept under: the current file's project,
@@ -631,9 +638,7 @@ pub fn loadRunnerCommand(ed: *Editor) ?[]u8 {
     return RunMemory.load(ed.gpa, ed.io, path, key);
 }
 
-
 pub const libcSetenv = @extern(*const fn ([*:0]const u8, [*:0]const u8, c_int) callconv(.c) c_int, .{ .name = "setenv" });
-
 
 /// Ctrl-Enter in a SQL file: the statement's rows in the results picker.
 /// With `whole` (the command picker's "Run the whole SQL file") the file
@@ -684,23 +689,23 @@ pub fn runSql(ed: *Editor, whole: bool) !void {
     // Tables may change: completion reloads them once it has run.
     for ([_][]const u8{ "create", "alter", "drop", "rename" }) |w| {
         if (motions.indexOfFold(statement, 0, w) != null) {
-            ed.sql_reload = true;
-            ed.sql_fresh = false;
+            ed.db.reload = true;
+            ed.db.fresh = false;
         }
     }
     ed.setMessage(.info, "{s} on {s} (from {s})", .{ @tagName(client.client), shown, found.from });
 }
 
 pub fn startSqlStatement(ed: *Editor, url: []const u8, statement: []const u8, shown: []const u8) !void {
-    if (ed.sql_results) |old| {
+    if (ed.db.results) |old| {
         if (!old.done.load(.acquire)) return ed.setMessage(.info, "the last statement is still running", .{});
         // It looks at these rows.
         sql_ops.closeGrid(ed);
         old.destroy(ed.gpa);
-        ed.sql_results = null;
+        ed.db.results = null;
     }
-    ed.sql_results = try sql.Results.start(ed.gpa, ed.io, url, statement, ed.wake_fn);
-    ed.sql_results_seen = false;
+    ed.db.results = try sql.Results.start(ed.gpa, ed.io, url, statement, ed.wake_fn);
+    ed.db.results_seen = false;
     ed.setMessage(.info, "running on {s}...", .{shown});
 }
 
@@ -715,17 +720,17 @@ pub fn runAgain(ed: *Editor) !void {
 /// A run started with a terminal, run again, gets it again (leaving it
 /// ended the run with it).
 fn splitShellAgain(ed: *Editor) !void {
-    if (ed.run_split and ed.shell == null) ed.shell = try spawnTerminal(ed, &.{Pty.userShell()});
+    if (ed.runner.split and ed.shell == null) ed.shell = try spawnTerminal(ed, &.{Pty.userShell()});
 }
 
 pub fn rerun(ed: *Editor) !void {
     // A debug run (or its build, which may have failed) again: all of it.
-    if (ed.run_debug) if (ed.dbg.command) |dc| {
+    if (ed.runner.debug) if (ed.dbg.command) |dc| {
         const cmd = try ed.gpa.dupe(u8, dc);
         defer ed.gpa.free(cmd);
         return if (ed.dbg.by_program) debugging.pickProgram(ed, cmd) else debugging.start(ed, cmd);
     };
-    const cmd = try ed.gpa.dupe(u8, ed.run_command orelse return);
+    const cmd = try ed.gpa.dupe(u8, ed.runner.command orelse return);
     defer ed.gpa.free(cmd);
     try splitShellAgain(ed);
     try startRun(ed, cmd);
@@ -746,7 +751,9 @@ fn startRunThen(ed: *Editor, cmd: []const u8, save_first: bool) !void {
     if (ed.dbg.plan) |pl| pl.deinit(ed.gpa);
     ed.dbg.plan = null;
     if (save_first) for (ed.buffers.items) |b| if (b.modified and b.path != null) {
-        _ = b.save(ed.gpa, ed.io) catch {};
+        // Not run on what isn't saved: it isn't what you see.
+        _ = b.save(ed.gpa, ed.io) catch |err|
+            return ed.setMessage(.err, "not run: could not save \"{s}\": {s}", .{ b.displayName(), @errorName(err) });
         if (lsp_ops.lspFor(ed, b)) |l| l.didSave(b);
     };
     const owned = try ed.gpa.dupe(u8, cmd);
@@ -760,17 +767,17 @@ fn startRunThen(ed: *Editor, cmd: []const u8, save_first: bool) !void {
         ed.run = null;
     }
     const t = try spawnTerminalIn(ed, &.{ Pty.userShell(), "-c", cmd }, folder);
-    if (ed.run_command) |old| ed.gpa.free(old);
-    if (ed.run_root_owned) |old| ed.gpa.free(old);
+    if (ed.runner.command) |old| ed.gpa.free(old);
+    if (ed.runner.root_owned) |old| ed.gpa.free(old);
     ed.run = t;
-    ed.run_command = owned;
+    ed.runner.command = owned;
     // Paths in its output (errors) are relative to here.
-    ed.run_root_owned = folder;
-    ed.run_root = folder;
-    ed.run_started = Io.Timestamp.now(ed.io, .awake);
-    ed.run_reported = false;
-    ed.run_stopped = false;
-    ed.run_debug = false;
+    ed.runner.root_owned = folder;
+    ed.runner.root = folder;
+    ed.runner.started = Io.Timestamp.now(ed.io, .awake);
+    ed.runner.reported = false;
+    ed.runner.stopped = false;
+    ed.runner.debug = false;
     ed.dbg.outcome = null;
     ed.popup = .run;
 }
@@ -809,8 +816,8 @@ pub fn yankRunOutput(ed: *Editor, t: *Terminal, all: bool) void {
 
 /// Finds `path:line:col` errors in the finished run's output.
 pub fn collectRunErrors(ed: *Editor, t: *Terminal) void {
-    for (ed.run_errors.items) |e| e.deinit(ed.gpa);
-    ed.run_errors.clearRetainingCapacity();
+    for (ed.runner.errors.items) |e| e.deinit(ed.gpa);
+    ed.runner.errors.clearRetainingCapacity();
     const out = t.copyOutput(ed.gpa) catch return;
     defer ed.gpa.free(out);
     // Paths in the output are relative to where the command ran.
@@ -818,13 +825,13 @@ pub fn collectRunErrors(ed: *Editor, t: *Terminal) void {
         fn exists(e: *Editor, path: []const u8) bool {
             if (std.fs.path.isAbsolute(path)) return formatting.fileExists(e, path);
             var buf: [Io.Dir.max_path_bytes]u8 = undefined;
-            const full = std.fmt.bufPrint(&buf, "{s}/{s}", .{ e.run_root, path }) catch return false;
+            const full = std.fmt.bufPrint(&buf, "{s}/{s}", .{ e.runner.root, path }) catch return false;
             return formatting.fileExists(e, full);
         }
     };
-    run_errors_mod.parse(ed.gpa, out, ed, S.exists, &ed.run_errors) catch {};
-    for (ed.run_errors.items) |*e| if (!std.fs.path.isAbsolute(e.path)) {
-        const full = std.fs.path.join(ed.gpa, &.{ ed.run_root, e.path }) catch continue;
+    run_errors_mod.parse(ed.gpa, out, ed, S.exists, &ed.runner.errors) catch {};
+    for (ed.runner.errors.items) |*e| if (!std.fs.path.isAbsolute(e.path)) {
+        const full = std.fs.path.join(ed.gpa, &.{ ed.runner.root, e.path }) catch continue;
         ed.gpa.free(e.path);
         e.path = full;
     };

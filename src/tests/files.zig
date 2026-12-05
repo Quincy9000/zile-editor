@@ -3,7 +3,7 @@
 const std = @import("std");
 const testing = std.testing;
 const Io = std.Io;
-const Session = @import("../Session.zig");
+const Session = @import("../state/Session.zig");
 const state_files = @import("../editor/state_files.zig");
 const project_ops = @import("../editor/project_ops.zig");
 const Editor = @import("../Editor.zig");
@@ -31,11 +31,11 @@ test "files: SPC SPC lists the project's folder; typing finds files below it; sr
     // Typing: a file deep inside comes up.
     try ed.feed("pairs.zig");
     settlePicker(&ed);
-    try testing.expectEqualStrings("src/pairs.zig", ed.picker.?.itemAt(0).?.text);
+    try testing.expectEqualStrings("src/editing/pairs.zig", ed.picker.?.itemAt(0).?.text);
     // src/ goes into that folder; its entries again.
     try ed.feed("<C-u>src/");
     settlePicker(&ed);
-    try testing.expect(std.mem.endsWith(u8, ed.browse_dir.items, "/src"));
+    try testing.expect(std.mem.endsWith(u8, ed.browse.dir.items, "/src"));
     try ed.feed("Editor.z");
     settlePicker(&ed);
     try testing.expectEqualStrings("Editor.zig", ed.picker.?.itemAt(0).?.text);
@@ -61,7 +61,7 @@ test "files: in a folder that is in no project, typing finds files five folders 
     try ed.feed("<Space><Space>");
     var typed: [Io.Dir.max_path_bytes + 16]u8 = undefined;
     try ed.feed(try std.fmt.bufPrint(&typed, "<C-u>{s}/", .{dir}));
-    try testing.expectEqualStrings(dir, ed.browse_dir.items);
+    try testing.expectEqualStrings(dir, ed.browse.dir.items);
     try ed.feed("wanted");
     settlePicker(&ed);
     const p = ed.picker.?;
@@ -238,11 +238,11 @@ test "files: a typed folder path goes there (/ or Enter); c works there (cd)" {
     var typed: [Io.Dir.max_path_bytes + 16]u8 = undefined;
     // An absolute path, then /: into it.
     try ed.feed(try std.fmt.bufPrint(&typed, "<C-u>{s}/one/", .{dir}));
-    try testing.expect(std.mem.endsWith(u8, ed.browse_dir.items, "/one"));
+    try testing.expect(std.mem.endsWith(u8, ed.browse.dir.items, "/one"));
     // A path typed out, then Enter: into it (not a new file named so).
     try ed.feed(try std.fmt.bufPrint(&typed, "{s}/one/two<CR>", .{dir}));
     try testing.expect(ed.picker != null);
-    try testing.expect(std.mem.endsWith(u8, ed.browse_dir.items, "/one/two"));
+    try testing.expect(std.mem.endsWith(u8, ed.browse.dir.items, "/one/two"));
     // c: work here.
     try ed.feed("<Esc>c");
     try testing.expect(std.mem.endsWith(u8, project_ops.projectRoot(&ed), "/one/two"));
@@ -352,7 +352,7 @@ test "files: save as, rename, copy, delete, new" {
     try ed.feed("<cmd:new_file>");
     try testing.expect(std.mem.endsWith(u8, support.promptText(&ed), "sub/"));
     try ed.feed("Anew.txt<Esc><CR>"); // vim's keys: appended
-    try testing.expectEqual(null, ed.cmd_float);
+    try testing.expectEqual(null, ed.cmd.window);
     try testing.expect(std.mem.endsWith(u8, ed.buffer.path.?, "sub/new.txt"));
     try testing.expectEqual(2, ed.buffers.items.len);
 }
@@ -383,7 +383,7 @@ test "file browser: into folders, up, open, create" {
 
     // Opens in the file's folder: folders first.
     try ed.feed("<Space>.");
-    try testing.expectEqualStrings(dir, ed.browse_dir.items);
+    try testing.expectEqualStrings(dir, ed.browse.dir.items);
     try testing.expectEqualStrings("src/", rows(&ed, 0));
     try testing.expectEqualStrings("readme.txt", rows(&ed, 1));
 
@@ -391,12 +391,12 @@ test "file browser: into folders, up, open, create" {
     // the root); typing filters; <BS> edits, then goes up and selects the
     // folder we came from.
     try ed.feed("<CR>");
-    try testing.expect(std.mem.endsWith(u8, ed.browse_dir.items, "/src"));
+    try testing.expect(std.mem.endsWith(u8, ed.browse.dir.items, "/src"));
     try testing.expectEqualStrings("deep/", rows(&ed, 0));
     try ed.feed("ma");
     try testing.expectEqualStrings("main.zig", rows(&ed, 0));
     try ed.feed("<BS><BS><BS>");
-    try testing.expectEqualStrings(dir, ed.browse_dir.items);
+    try testing.expectEqualStrings(dir, ed.browse.dir.items);
     ed.picker.?.sync();
     try testing.expectEqual(0, ed.picker.?.selected); // "src/"
     try ed.feed("<Down><BS>");
@@ -443,7 +443,7 @@ test "projects: each window's pickers, git and runner use its file's project" {
 
     var ed = try testEditor("");
     defer ed.deinit();
-    ed.run_memory_path = try std.fs.path.join(gpa, &.{ base, "run-commands" });
+    ed.runner.memory_path = try std.fs.path.join(gpa, &.{ base, "run-commands" });
     ed.windows.layout(.{ .w = 100, .h = 50 }, 1, 1);
 
     try ed.openFile(a);
@@ -452,7 +452,7 @@ test "projects: each window's pickers, git and runner use its file's project" {
     // The file picker lists alpha, relative to its root, and opens from there.
     try ed.feed("<Space><Space>");
     try testing.expect(std.mem.endsWith(u8, ed.picker_root, "/alpha"));
-    try testing.expect(std.mem.endsWith(u8, ed.browse_dir.items, "/alpha"));
+    try testing.expect(std.mem.endsWith(u8, ed.browse.dir.items, "/alpha"));
     ed.picker.?.sync();
     try testing.expectEqualStrings("src/", ed.picker.?.itemAt(0).?.text);
     try ed.feed("<Esc><Esc>");
@@ -492,14 +492,14 @@ test "paths: trailing slashes and .. resolve; a folder argument opens the explor
     try testing.expectEqualStrings("src/main.zig", ed.buffer.path.?);
     ed.openArg("src");
     try testing.expectEqual(.browse, ed.picker.?.kind);
-    try testing.expect(std.mem.endsWith(u8, ed.browse_dir.items, "/src"));
+    try testing.expect(std.mem.endsWith(u8, ed.browse.dir.items, "/src"));
 }
 
 test "SPC b Enter flips to the previous buffer" {
     var ed = try testEditor("");
     defer ed.deinit();
-    try ed.openFile("src/pairs.zig");
-    try ed.openFile("src/format.zig");
+    try ed.openFile("src/editing/pairs.zig");
+    try ed.openFile("src/editing/format.zig");
     try ed.feed("<Space>b");
     settlePicker(&ed);
     try ed.feed("<CR>");
@@ -623,7 +623,7 @@ test "file browser: new folder and file, rename, move, copy and paste, delete" {
     settlePicker(&ed);
     try testing.expect(exists(tmp.dir, "sub/a.txt"));
     try testing.expect(std.mem.endsWith(u8, ed.buffer.path.?, "sub/a.txt"));
-    try testing.expect(std.mem.endsWith(u8, ed.browse_dir.items, "/sub"));
+    try testing.expect(std.mem.endsWith(u8, ed.browse.dir.items, "/sub"));
 
     // Delete asks; No keeps, Yes removes and closes its buffer.
     try ed.feed("x");
@@ -646,11 +646,11 @@ test "file browser: new folder and file, rename, move, copy and paste, delete" {
 test "buffer picker: x closes the selected buffer in place; pickers take a visual selection" {
     var ed = try testEditor("");
     defer ed.deinit();
-    try ed.openFile("src/pairs.zig");
-    try ed.openFile("src/format.zig");
+    try ed.openFile("src/editing/pairs.zig");
+    try ed.openFile("src/editing/format.zig");
     try ed.feed("<Space>b");
     settlePicker(&ed);
-    try testing.expectEqualStrings("src/pairs.zig", ed.picker.?.itemAt(0).?.text);
+    try testing.expectEqualStrings("src/editing/pairs.zig", ed.picker.?.itemAt(0).?.text);
     try ed.feed("x");
     settlePicker(&ed);
     try testing.expectEqual(1, ed.buffers.items.len);
@@ -692,7 +692,7 @@ test "file browser: typing a name ending in / makes a folder and goes into it" {
     try ed.feed("<CR>");
     tmp.dir.access(io, "newdir", .{}) catch return error.FolderNotMade;
     try testing.expectEqual(.browse, ed.picker.?.kind);
-    try testing.expect(std.mem.endsWith(u8, ed.browse_dir.items, "/newdir"));
+    try testing.expect(std.mem.endsWith(u8, ed.browse.dir.items, "/newdir"));
     // Nested, and a plain name is still a file.
     try ed.feed("x/y/");
     settlePicker(&ed);

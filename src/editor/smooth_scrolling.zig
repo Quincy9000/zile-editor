@@ -13,7 +13,7 @@ const Row = Editor.Row;
 pub fn animate(ed: *Editor, dt: f32) void {
     const step = @min(dt, 1.0 / 30.0);
     for (ed.window_list.items) |w| animateView(ed, window_ops.windowView(ed, w), window_ops.windowBuffer(ed, w), w == ed.window, step);
-    if (ed.cmd_float) |f| {
+    if (ed.cmd.window) |f| {
         window_ops.windowView(ed, f).scroll_offset = 0;
         window_ops.windowView(ed, f).scroll_frac = 0;
     }

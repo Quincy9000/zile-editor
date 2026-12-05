@@ -206,7 +206,7 @@ pub fn serialize(h: *const History, gpa: Allocator, text_hash: u64) Allocator.Er
         try W.int(&out, gpa, if (n.redo_child) |c| c else std.math.maxInt(u64));
         try W.int(&out, gpa, n.ops.len);
         for (n.ops) |op| {
-            try W.int(&out, gpa, @intFromEnum(op.kind));
+            try W.int(&out, gpa, @backingInt(op.kind));
             try W.int(&out, gpa, op.pos);
             try W.int(&out, gpa, op.text.len);
             try out.appendSlice(gpa, op.text);

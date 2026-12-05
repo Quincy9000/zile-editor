@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const Buffer = @import("../core/Buffer.zig");
-const Windows = @import("../Windows.zig");
+const Windows = @import("../core/Windows.zig");
 const Terminal = @import("../terminal/Terminal.zig");
 const Pty = @import("../terminal/Pty.zig");
 const state_files = @import("state_files.zig");

@@ -3,7 +3,7 @@
 const std = @import("std");
 const Io = std.Io;
 const Buffer = @import("../core/Buffer.zig");
-const textops = @import("../textops.zig");
+const textops = @import("../editing/textops.zig");
 const state_files = @import("state_files.zig");
 const formatting = @import("formatting.zig");
 const Editor = @import("../Editor.zig");
@@ -22,7 +22,7 @@ pub fn filePrompt(ed: *Editor, kind: PromptKind) !void {
         return ed.setMessage(.info, "this buffer has no file yet: SPC b w saves it as one", .{});
     prompts.startSearch(ed, true, kind);
     const prefill: []const u8 = if (path) |p| switch (kind) {
-        .new_file => p[0 .. if (std.mem.lastIndexOfScalar(u8, p, '/')) |i| i + 1 else 0],
+        .new_file => p[0..if (std.mem.lastIndexOfScalar(u8, p, '/')) |i| i + 1 else 0],
         else => p,
     } else "";
     try ed.search_prompt.?.input.set(ed.gpa, prefill);

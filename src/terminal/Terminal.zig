@@ -278,7 +278,7 @@ fn specialKey(s: keys.Special) c.GhosttyKey {
         .end => c.GHOSTTY_KEY_END,
         .page_up => c.GHOSTTY_KEY_PAGE_UP,
         .page_down => c.GHOSTTY_KEY_PAGE_DOWN,
-        inline .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12 => |f| @intCast(c.GHOSTTY_KEY_F1 + (@intFromEnum(f) - @intFromEnum(keys.Special.f1))),
+        inline .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12 => |f| @intCast(c.GHOSTTY_KEY_F1 + (@backingInt(f) - @backingInt(keys.Special.f1))),
     };
 }
 

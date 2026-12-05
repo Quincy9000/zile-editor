@@ -58,10 +58,10 @@ pub fn press(ed: *Editor, x: f32, y: f32, clicks: u8) Press {
         .completion => |row| if (completion_ops.completionShown(ed)) |c| {
             if (row < c.shown.items.len) {
                 c.selected = row;
-                completion_ops.acceptCompletion(ed) catch {};
+                completion_ops.acceptCompletion(ed) catch |err| ed.failed("take the completion", err);
             }
         },
-        .grid_cell => |cell| if (ed.grid) |*g| {
+        .grid_cell => |cell| if (ed.db.grid) |*g| {
             g.row = cell.row;
             g.col = cell.col;
         },
@@ -77,7 +77,7 @@ pub fn press(ed: *Editor, x: f32, y: f32, clicks: u8) Press {
             _ = ed.toasts.orderedRemove(i);
         },
         .popup_half => |shell| if (run_popup.splitShown(ed)) {
-            ed.split_keys_shell = shell;
+            ed.runner.split_keys_shell = shell;
         },
     }
     ed.afterKey();
@@ -89,10 +89,10 @@ pub fn press(ed: *Editor, x: f32, y: f32, clicks: u8) Press {
 /// or a panel's keyboard just let go of it (the click goes on to the code).
 fn outside(ed: *Editor) bool {
     if (ed.picker != null) {
-        if (commands.find("picker_close")) |cmd| ed.runCommand(cmd) catch {};
+        if (commands.find("picker_close")) |cmd| ed.runCommand(cmd) catch |err| ed.failed("close the picker", err);
         return true;
     }
-    if (ed.grid != null) {
+    if (ed.db.grid != null) {
         sql_ops.closeGrid(ed);
         return true;
     }
@@ -101,7 +101,7 @@ fn outside(ed: *Editor) bool {
         return true;
     }
     // (The command editor keeps what is typed in it: Esc closes it.)
-    if (ed.cmd_float != null) return true;
+    if (ed.cmd.window != null) return true;
     if (ed.search_prompt != null or (ed.awaiting_char != null and ed.awaiting_char.?.cmd.char_prompt.len > 0)) {
         ed.handleKey(escape);
         return true;

@@ -7,6 +7,28 @@ const Editor = @import("../Editor.zig");
 const completion_ops = @import("completion_ops.zig");
 const lsp_ops = @import("lsp_ops.zig");
 
+/// Filling in a snippet's placeholders: <Tab> / <S-Tab> move between them;
+/// typing over a fresh one replaces it.
+pub const SnippetSession = struct {
+    buffer: *Buffer,
+    /// Byte ranges, kept in place through edits; the last may be the final
+    /// cursor ($0).
+    stops: [][2]usize,
+    has_final: bool,
+    current: usize = 0,
+    /// The current placeholder still holds its default text: the first key
+    /// typed replaces it.
+    fresh: bool = false,
+    /// Past the arguments, at the end of the call: one more <Tab> goes to
+    /// the end of the statement, adding its `;`.
+    at_end: bool = false,
+    /// What was accepted is a call (a function), so it may end with `;`.
+    is_call: bool = false,
+    /// Our own snippets' defaults are code (`catch (${2:err})`): <Esc>
+    /// keeps them. A server's argument placeholders go.
+    keep_defaults: bool = false,
+};
+
 pub fn startSnippet(ed: *Editor, at: usize, snip: Snippet, is_call: bool) !void {
     endSnippet(ed);
     if (snip.stops.len == 0) {
@@ -51,7 +73,7 @@ pub fn goSnippetStop(ed: *Editor, i: usize) void {
 /// `f(a: A, b: B)` left alone becomes `f()` rather than code that doesn't
 /// parse. Placeholders already visited stay as they are.
 pub fn dropUnfilledPlaceholders(ed: *Editor) !void {
-    if (ed.replaying) return;
+    if (ed.multi.replaying) return;
     const s = &(ed.snippet orelse return);
     if (s.buffer != ed.buffer or s.at_end or s.keep_defaults) return;
     var first: ?usize = null;

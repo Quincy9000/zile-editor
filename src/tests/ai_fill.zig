@@ -91,14 +91,14 @@ fn allKeys(b: ai_fill.Backend) ?[]const u8 {
 /// An editor that asks `Net`, with or without a key.
 fn fillEditor(content: []const u8, key: bool) !Editor {
     var ed = try testEditor(content);
-    ed.ai_request.transport = Net.send;
-    ed.ai_request.key = if (key) testKey else noKey;
+    ed.ai.request.transport = Net.send;
+    ed.ai.request.key = if (key) testKey else noKey;
     return ed;
 }
 
 /// Waits for the answer and lets the editor take it.
 fn settle(ed: *Editor) !void {
-    const j = ed.ai_request.job orelse return;
+    const j = ed.ai.request.job orelse return;
     while (!j.finished()) try testing.io.sleep(.fromMilliseconds(1), .awake);
     ed.tick();
 }
@@ -153,13 +153,13 @@ test "ai fill: Esc drops it, so does typing something else; typing it out keeps 
     try settle(&ed);
     try testing.expectEqualStrings("a();\nb();", ai_fill.previewHere(&ed).?);
     try ed.feed("<Esc>");
-    try testing.expectEqual(null, ed.ai_request.preview);
+    try testing.expectEqual(null, ed.ai.request.preview);
     try expectText(&ed, "{\n\n}");
 
     try ed.feed("i<A-f>");
     try settle(&ed);
     try ed.feed("z");
-    try testing.expectEqual(null, ed.ai_request.preview);
+    try testing.expectEqual(null, ed.ai.request.preview);
     try expectText(&ed, "{\nz\n}");
 
     try ed.feed("<BS><A-f>");
@@ -172,7 +172,7 @@ test "ai fill: Esc drops it, so does typing something else; typing it out keeps 
     try testing.expectEqualStrings("\nb();", ai_fill.previewHere(&ed).?);
     try ed.feed("<A-l>");
     try expectText(&ed, "{\na();\nb();\n}");
-    try testing.expectEqual(null, ed.ai_request.preview);
+    try testing.expectEqual(null, ed.ai.request.preview);
 }
 
 test "ai fill: pressing again stops a question on its way, and so does moving on; either backend's request is abandoned" {
@@ -185,9 +185,9 @@ test "ai fill: pressing again stops a question on its way, and so does moving on
 
         try ed.feed("A<A-f>");
         try waitEntered();
-        try testing.expect(ed.ai_request.job != null);
+        try testing.expect(ed.ai.request.job != null);
         try ed.feed("<A-f>");
-        try testing.expectEqual(null, ed.ai_request.job);
+        try testing.expectEqual(null, ed.ai.request.job);
         try testing.expect(Net.canceled.load(.acquire));
         try testing.expectEqualStrings("AI completion: stopped asking", ed.message.text());
 
@@ -197,9 +197,9 @@ test "ai fill: pressing again stops a question on its way, and so does moving on
         try ed.feed("<A-f>");
         try waitEntered();
         try ed.feed("!");
-        try testing.expectEqual(null, ed.ai_request.job);
+        try testing.expectEqual(null, ed.ai.request.job);
         try testing.expect(Net.canceled.load(.acquire));
-        try testing.expectEqual(null, ed.ai_request.preview);
+        try testing.expectEqual(null, ed.ai.request.preview);
         try expectText(&ed, "first line of the file!\n");
 
         // And leaving insert mode.
@@ -207,7 +207,7 @@ test "ai fill: pressing again stops a question on its way, and so does moving on
         try ed.feed("<A-f>");
         try waitEntered();
         try ed.feed("<Esc>");
-        try testing.expectEqual(null, ed.ai_request.job);
+        try testing.expectEqual(null, ed.ai.request.job);
     }
 }
 
@@ -273,7 +273,7 @@ test "ai fill: DeepSeek is a backend like Anthropic: its own key, its own model,
 
     var ed = try fillEditor("first line of the file\n\nlast();", true);
     defer ed.deinit();
-    ed.ai_request.key = allKeys;
+    ed.ai.request.key = allKeys;
     try ed.feed("<Space>ab");
     settlePicker(&ed);
     try testing.expectEqualStrings("DeepSeek: deepseek-flash", ed.picker.?.itemAt(2).?.text);
@@ -302,7 +302,7 @@ test "ai fill: the key gone mid-session: Local answers from then on, and it is s
     ai_fill.setBackend(&ed, .anthropic);
     try testing.expectEqual(.anthropic, ed.options.ai_backend);
 
-    ed.ai_request.key = noKey;
+    ed.ai.request.key = noKey;
     const toasts_before = ed.toasts.items.len;
     try ed.feed("A<A-f>");
     try settle(&ed);
@@ -332,8 +332,8 @@ test "ai fill: a request that fails is said, and the other backend is never aske
     try testing.expectEqual(1, Net.calls);
     try testing.expectEqual(0, Net.local_calls);
     try testing.expectEqual(.anthropic, ed.options.ai_backend);
-    try testing.expectEqual(null, ed.ai_request.preview);
-    try testing.expectEqual(null, ed.ai_request.job);
+    try testing.expectEqual(null, ed.ai.request.preview);
+    try testing.expectEqual(null, ed.ai.request.job);
     try expectText(&ed, "x\n");
 
     // The local model not there: said too, and Anthropic isn't asked.
@@ -349,7 +349,7 @@ test "ai fill: a request that fails is said, and the other backend is never aske
     try ed.feed("<Esc>A<A-f>");
     try settle(&ed);
     try testing.expectEqualStrings("AI completion: Local has nothing to add here", ed.message.text());
-    try testing.expectEqual(null, ed.ai_request.preview);
+    try testing.expectEqual(null, ed.ai.request.preview);
 }
 
 test "ai fill: aibackend and aimodel in config.zon" {
@@ -430,7 +430,7 @@ test "ai fill: the backend picked is remembered: written to config.zon, which is
     // The key gone: Local answers, but what was picked stays in the file
     // (a key missing today isn't a change of mind).
     ai_fill.setBackend(&ed, .anthropic);
-    ed.ai_request.key = noKey;
+    ed.ai.request.key = noKey;
     try testing.expectEqual(.local, ai_fill.selected(&ed));
     // And without a key nothing can be picked, so nothing is written.
     ai_fill.setBackend(&ed, .anthropic);
@@ -443,7 +443,7 @@ test "ai fill: the backend picked is remembered: written to config.zon, which is
     // A file with a mistake in it is left alone: the pick holds until zile
     // closes, and that is said.
     try tmp.dir.writeFile(io, .{ .sub_path = "config.zon", .data = ".{\n    .wrap = fals,\n}\n" });
-    ed.ai_request.key = testKey;
+    ed.ai.request.key = testKey;
     ai_fill.setBackend(&ed, .anthropic);
     try testing.expectEqual(.anthropic, ed.options.ai_backend);
     try testing.expect(std.mem.indexOf(u8, ed.message.text(), "config.zon has a mistake") != null);

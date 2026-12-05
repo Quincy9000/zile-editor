@@ -4,11 +4,11 @@
 
 const std = @import("std");
 const motions = @import("../core/motions.zig");
-const operators = @import("../operators.zig");
+const operators = @import("../editing/operators.zig");
 const Editor = @import("../Editor.zig");
 const code_motion = @import("code_motion.zig");
 const multicursor = @import("multicursor.zig");
-const Registers = @import("../Registers.zig");
+const Registers = @import("../editing/Registers.zig");
 
 /// Lines `first..last` (inclusive) and screen columns `left..right` (`right`
 /// is one past the last column).
@@ -17,7 +17,7 @@ pub const Block = struct { first: usize, last: usize, left: usize, right: usize 
 const Cells = struct { start: usize, end: usize };
 
 pub fn active(ed: *const Editor) bool {
-    return ed.mode == .visual and ed.visual_block and ed.ghost == null;
+    return ed.mode == .visual and ed.visual.block and ed.ghost == null;
 }
 
 /// The screen columns the character at `pos` covers (a tab covers several).
@@ -43,7 +43,7 @@ fn cursorCells(ed: *Editor) Cells {
 }
 
 fn anchorCells(ed: *Editor) Cells {
-    return stickyCells(cellsAt(ed, ed.view.anchor), ed.block_anchor_col);
+    return stickyCells(cellsAt(ed, ed.view.anchor), ed.visual.block_anchor_col);
 }
 
 fn stickyCells(c: Cells, want: ?usize) Cells {
@@ -100,7 +100,7 @@ fn topLeft(ed: *Editor, b: Block) usize {
 
 /// Puts the block in `register`, a row per line, and remembers that it is one.
 fn store(ed: *Editor, b: Block, register: ?u8, kind: Registers.Kind) !void {
-    if (ed.replaying) return;
+    if (ed.multi.replaying) return;
     const t = ed.text();
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(ed.gpa);
@@ -289,8 +289,8 @@ pub fn swapEnds(ed: *Editor) void {
     const v = &ed.view;
     std.mem.swap(usize, &v.anchor, &v.cursor);
     const w = v.want_col;
-    v.want_col = ed.block_anchor_col;
-    ed.block_anchor_col = w;
+    v.want_col = ed.visual.block_anchor_col;
+    ed.visual.block_anchor_col = w;
 }
 
 /// `O`: the other corner on the same line: the cursor and the anchor swap
@@ -303,7 +303,7 @@ pub fn swapSides(ed: *Editor) void {
     const pa = placeAt(ed, t.lineOf(ed.view.anchor), c.start);
     const pc = placeAt(ed, t.lineOf(ed.view.cursor), a.start);
     ed.view.anchor = pa.pos;
-    ed.block_anchor_col = pa.col;
+    ed.visual.block_anchor_col = pa.col;
     ed.view.cursor = pc.pos;
     ed.view.want_col = pc.col;
 }

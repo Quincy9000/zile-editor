@@ -6,6 +6,34 @@ const Editor = @import("../Editor.zig");
 const lsp_ops = @import("lsp_ops.zig");
 const Lsp = @import("../lsp/Lsp.zig");
 
+/// A code action offered by the language server (`SPC l a`). `title`,
+/// `kind` and `json` (the action as the server sent it) are owned.
+pub const CodeAction = struct {
+    title: []u8,
+    kind: []u8,
+    json: []u8,
+    /// The server that offered it (the one to hand it back to).
+    server: ?*Lsp,
+    /// 0: the fix the server prefers; 1: a fix; 2: anything else.
+    rank: u8,
+};
+
+/// A project-wide symbol from the language server (`SPC f w`); owned strings.
+pub const WorkspaceFile = struct {
+    /// As in `WorkspaceSymbol.path`. Owned.
+    path: []u8,
+    /// Empty until the server answers. Names owned.
+    symbols: []@import("../syntax/objects.zig").Symbol = &.{},
+};
+
+pub const WorkspaceSymbol = struct {
+    name: []u8,
+    kind: []const u8,
+    path: []u8,
+    line: usize,
+    col: usize,
+};
+
 pub fn clearCodeActions(ed: *Editor) void {
     for (ed.code_actions.items) |a| {
         ed.gpa.free(a.title);

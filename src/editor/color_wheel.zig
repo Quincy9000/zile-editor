@@ -3,7 +3,7 @@
 const std = @import("std");
 const keys = @import("../input/keys.zig");
 const KeyEvent = keys.KeyEvent;
-const ColorPicker = @import("../ColorPicker.zig");
+const ColorPicker = @import("../editing/ColorPicker.zig");
 const hipatterns = @import("../core/hipatterns.zig");
 const Editor = @import("../Editor.zig");
 
@@ -51,7 +51,7 @@ pub fn colorKey(ed: *Editor, ev: KeyEvent) bool {
         .cancel => ed.color_picker = null,
         .yank => {
             const literal = p.write(&buf);
-            ed.registers.store(null, .yank, literal, false) catch {};
+            ed.registers.store(null, .yank, literal, false) catch |err| ed.failed("copy", err);
             ed.setMessage(.info, "copied {s}", .{literal});
         },
         .apply => {

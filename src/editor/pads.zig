@@ -153,7 +153,7 @@ pub fn tick(ed: *Editor) void {
     const p = &ed.pad_panel;
     if (!p.shown) return;
     const l = &ed.pad_list;
-    const in_text = ed.side_window != null;
+    const in_text = ed.side.window != null;
     if (l.was_in_text and !in_text) l.loaded = null;
     l.was_in_text = in_text;
     if (in_text or l.loaded == p.sel) return;
@@ -184,7 +184,7 @@ pub fn wheel(ed: *Editor, x: f32, y: f32, lines: isize) bool {
     const p = &ed.pad_panel;
     const side = p.under(x, y) orelse return false;
     if (lines == 0) return true;
-    if (ed.side_window) |f| {
+    if (ed.side.window) |f| {
         if (ed.window == f) ed.scrollLines(lines);
     } else switch (side) {
         .rows => select(ed, if (lines > 0) p.sel + 1 else p.sel -| 1),
@@ -198,13 +198,13 @@ pub fn wheel(ed: *Editor, x: f32, y: f32, lines: isize) bool {
 pub fn clickRow(ed: *Editor, row: usize, clicks: u8) void {
     ed.pad_panel.focus = true;
     select(ed, row);
-    if (clicks >= 2) intoText(ed) catch {};
+    if (clicks >= 2) intoText(ed) catch |err| ed.failed("open the pad", err);
 }
 
 /// A click on the text side: into it (as Tab).
 pub fn clickText(ed: *Editor) void {
     ed.pad_panel.focus = true;
-    intoText(ed) catch {};
+    intoText(ed) catch |err| ed.failed("open the pad", err);
 }
 
 fn scrollText(ed: *Editor, delta: isize) void {
@@ -280,7 +280,7 @@ pub fn finishRename(ed: *Editor) !void {
     // Its buffer, if it is open: written first, then it follows the file.
     const open = claude_panel.bufferForPath(ed, pad.path);
     if (open) |b| if (b.modified) {
-        _ = b.save(ed.gpa, ed.io) catch {};
+        _ = b.save(ed.gpa, ed.io) catch |err| return ed.failed("save the pad before renaming it", err);
     };
     if (Io.Dir.cwd().statFile(ed.io, pad.path, .{})) |_| {
         Io.Dir.rename(Io.Dir.cwd(), pad.path, Io.Dir.cwd(), path, ed.io) catch |err|
@@ -308,9 +308,9 @@ fn delete(ed: *Editor) !void {
     }
     if (claude_panel.bufferForPath(ed, pad.path)) |b| {
         b.modified = false;
-        ed.killBuffer(b) catch {};
+        ed.killBuffer(b) catch |err| return ed.failed("close the pad", err);
     }
-    Io.Dir.cwd().deleteFile(ed.io, pad.path) catch {};
+    Io.Dir.cwd().deleteFile(ed.io, pad.path) catch |err| return ed.failed("delete the pad", err);
     ed.setMessage(.info, "deleted the pad \"{s}\"", .{pad.name});
     try refresh(ed);
 }
@@ -318,10 +318,10 @@ fn delete(ed: *Editor) !void {
 /// The panel's keys, while it has the keyboard. True when the key was the
 /// panel's (all are, but SPC: the leader menu is the code's). While it is
 /// only shown, Esc in normal mode hides it.
-pub fn key(ed: *Editor, ev: Editor.KeyEvent) bool {
+pub fn key(ed: *Editor, ev: Editor.KeyEvent) !bool {
     const p = &ed.pad_panel;
     if (!p.shown or side_float.focused(ed)) return false;
-    if (ed.picker != null or ed.cmd_float != null or ed.search_prompt != null or ed.popup != null) return false;
+    if (ed.picker != null or ed.cmd.window != null or ed.search_prompt != null or ed.popup != null) return false;
     if (!p.focus) {
         const esc = ev.key == .special and ev.key.special == .escape and !ev.mods.any();
         if (esc and ed.mode == .normal and ed.isIdle() and ed.cursors.items.len == 0 and ed.window.term == null) hide(ed);
@@ -358,26 +358,26 @@ pub fn key(ed: *Editor, ev: Editor.KeyEvent) bool {
                 p.pending_g = true;
             },
             'i', 'a' => {
-                intoText(ed) catch return true;
+                try intoText(ed);
                 ed.setMode(.insert);
             },
             'n' => askNew(ed),
             'r' => askRename(ed),
             'x' => {
                 ed.pad_list.deleting = was_deleting;
-                delete(ed) catch {};
+                try delete(ed);
             },
             'y' => {
                 tick(ed);
-                ed.registers.store(null, .yank, ed.pad_list.text.items, false) catch {};
+                try ed.registers.store(null, .yank, ed.pad_list.text.items, false);
                 ed.setMessage(.info, "yanked the pad", .{});
             },
             'o' => if (selected(ed)) |pad| {
-                const path = ed.gpa.dupe(u8, pad.path) catch return true;
+                const path = try ed.gpa.dupe(u8, pad.path);
                 defer ed.gpa.free(path);
                 hide(ed);
-                _ = bufferFor(ed, .{ .name = pad.name, .path = path }) catch {};
-                ed.openFile(path) catch {};
+                _ = try bufferFor(ed, .{ .name = pad.name, .path = path });
+                try ed.openFile(path);
             },
             'q' => hide(ed),
             ' ' => {

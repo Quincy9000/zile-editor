@@ -5,14 +5,14 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const Buffer = @import("../core/Buffer.zig");
 const Lsp = @import("../lsp/Lsp.zig");
-const StoredData = @import("../StoredData.zig");
+const StoredData = @import("../state/StoredData.zig");
 const config = @import("../config/config.zig");
-const ZigCheck = @import("../ZigCheck.zig");
+const ZigCheck = @import("../lsp/ZigCheck.zig");
 const History = @import("../core/History.zig");
 const Project = @import("../core/Project.zig");
 const RunMemory = @import("../terminal/RunMemory.zig");
-const Visits = @import("../Visits.zig");
-const Session = @import("../Session.zig");
+const Visits = @import("../state/Visits.zig");
+const Session = @import("../state/Session.zig");
 const Editor = @import("../Editor.zig");
 const lsp_ops = @import("lsp_ops.zig");
 const jumplist = @import("jumplist.zig");
@@ -116,7 +116,7 @@ pub fn focusLost(ed: *Editor) void {
 }
 
 pub fn autosave(ed: *Editor, b: *Buffer) void {
-    if (!ed.options.autosave or !b.modified or b.path == null or ed.replaying) return;
+    if (!ed.options.autosave or !b.modified or b.path == null or ed.multi.replaying) return;
     // Claude's proposals are reviewed, not saved behind your back.
     if (ed.claude) |c| if (c.diffFor(b) != null) return;
     if (!bufferAlive(ed, b)) return;
@@ -586,13 +586,13 @@ pub fn hasBuffersIn(ed: *const Editor, p: *const Project) bool {
 
 /// Picks colour scheme `i` and remembers it for the next start.
 pub fn setTheme(ed: *Editor, i: usize) void {
-    if (i >= ed.theme_names.len) return;
-    ed.theme_index = i;
-    ed.theme_before = i;
+    if (i >= ed.theme.names.len) return;
+    ed.theme.index = i;
+    ed.theme.before = i;
     const p = statePath(ed, "theme") orelse return;
     defer ed.gpa.free(p);
     if (std.fs.path.dirname(p)) |dir| Io.Dir.cwd().createDirPath(ed.io, dir) catch return;
-    Io.Dir.cwd().writeFile(ed.io, .{ .sub_path = p, .data = ed.theme_names[i] }) catch {};
+    Io.Dir.cwd().writeFile(ed.io, .{ .sub_path = p, .data = ed.theme.names[i] }) catch {};
 }
 
 /// The colour scheme chosen last time, if it still exists.
@@ -602,9 +602,9 @@ pub fn loadTheme(ed: *Editor) void {
     const data = Io.Dir.cwd().readFileAlloc(ed.io, p, ed.gpa, .limited(256)) catch return;
     defer ed.gpa.free(data);
     const name = std.mem.trim(u8, data, " \n");
-    for (ed.theme_names, 0..) |n, i| if (std.mem.eql(u8, n, name)) {
-        ed.theme_index = i;
-        ed.theme_before = i;
+    for (ed.theme.names, 0..) |n, i| if (std.mem.eql(u8, n, name)) {
+        ed.theme.index = i;
+        ed.theme.before = i;
     };
 }
 

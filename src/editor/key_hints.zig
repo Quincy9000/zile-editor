@@ -53,20 +53,20 @@ fn surroundStage(ed: *const Editor) ?SurroundStage {
 const Hint = struct { []const u8, []const u8 };
 
 const wrap_hints = [_]Hint{
-    .{ "( b", "(x)" },        .{ ")", "( x )" },
-    .{ "[ r", "[x]" },        .{ "]", "[ x ]" },
-    .{ "{ B", "{x}" },        .{ "}", "{ x }" },
-    .{ "< a", "<x>" },        .{ ">", "< x >" },
+    .{ "( b", "(x)" },       .{ ")", "( x )" },
+    .{ "[ r", "[x]" },       .{ "]", "[ x ]" },
+    .{ "{ B", "{x}" },       .{ "}", "{ x }" },
+    .{ "< a", "<x>" },       .{ ">", "< x >" },
     .{ "\" ' `", "quotes" }, .{ "* _ | $", "any punctuation: itself" },
 };
 
 const find_hints = [_]Hint{
-    .{ "(", "( )" },          .{ ")", "( ) and inner spaces" },
-    .{ "[ r", "[ ]" },        .{ "]", "[ ] and inner spaces" },
-    .{ "{ B", "{ }" },        .{ "}", "{ } and inner spaces" },
-    .{ "< a", "< >" },        .{ ">", "< > and inner spaces" },
+    .{ "(", "( )" },             .{ ")", "( ) and inner spaces" },
+    .{ "[ r", "[ ]" },           .{ "]", "[ ] and inner spaces" },
+    .{ "{ B", "{ }" },           .{ "}", "{ } and inner spaces" },
+    .{ "< a", "< >" },           .{ ">", "< > and inner spaces" },
     .{ "b", "nearest bracket" }, .{ "\" ' `", "quotes" },
-    .{ "q", "nearest quote" }, .{ "t", "tag" },
+    .{ "q", "nearest quote" },   .{ "t", "tag" },
 };
 
 fn hintRows(hints: []const Hint, out: []Row) []Row {

@@ -8,7 +8,26 @@ const jumplist = @import("jumplist.zig");
 const Editor = @import("../Editor.zig");
 const picker_query = @import("picker_query.zig");
 const row_model = @import("row_model.zig");
-const OpenTarget = Editor.OpenTarget;
+const Windows = @import("../core/Windows.zig");
+
+/// Where a picker opens its choice: this window, or a new split on a side.
+pub const OpenTarget = enum {
+    here,
+    right,
+    below,
+    left,
+    above,
+
+    pub fn dir(t: OpenTarget) ?Windows.Dir {
+        return switch (t) {
+            .here => null,
+            .right => .right,
+            .below => .down,
+            .left => .left,
+            .above => .up,
+        };
+    }
+};
 
 /// `x` / `dd` in the buffer picker: closes the selected buffer, staying in
 /// the list.
@@ -188,7 +207,7 @@ pub fn centerCursor(ed: *Editor) void {
 pub fn wheel(ed: *Editor, x: f32, y: f32, lines: isize) bool {
     const hits = @import("../ui/hits.zig");
     const what: ?hits.Scroll = hits.scrollAt(x, y) orelse
-        if (ed.picker != null) .picker_list else if (ed.grid != null) .grid else if (ed.replace != null and ed.search_prompt != null) .replace else null;
+        if (ed.picker != null) .picker_list else if (ed.db.grid != null) .grid else if (ed.replace != null and ed.search_prompt != null) .replace else null;
     if (what) |w| {
         if (lines != 0) scrollIn(ed, w, lines);
         return true;
@@ -205,7 +224,7 @@ fn scrollIn(ed: *Editor, what: @import("../ui/hits.zig").Scroll, lines: isize) v
             p.moveClamped(step);
         },
         .picker_preview => if (ed.picker) |p| p.scrollPreview(lines),
-        .grid => if (ed.grid) |*g| {
+        .grid => if (ed.db.grid) |*g| {
             g.row = clampStep(g.row, lines, g.rows.len);
         },
         .replace => if (ed.replace) |r| {

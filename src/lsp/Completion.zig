@@ -5,8 +5,8 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const fuzzy = @import("../picker/fuzzy.zig");
 const Lsp = @import("Lsp.zig");
-const emmet = @import("../emmet.zig");
-const snippets = @import("../snippets.zig");
+const emmet = @import("../editing/emmet.zig");
+const snippets = @import("../editing/snippets.zig");
 const docs = @import("docs.zig");
 
 const Completion = @This();

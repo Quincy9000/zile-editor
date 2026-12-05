@@ -123,7 +123,8 @@ pub fn finishGitCommit(ed: *Editor) !void {
     if (std.mem.trim(u8, message, " ").len == 0) return ed.setMessage(.info, "commit cancelled: empty message", .{});
     // Commit what you see: save modified files first.
     for (ed.buffers.items) |b| if (b.modified and b.path != null) {
-        _ = b.save(ed.gpa, ed.io) catch {};
+        _ = b.save(ed.gpa, ed.io) catch |err|
+            return ed.setMessage(.err, "not committed: could not save \"{s}\": {s}", .{ b.displayName(), @errorName(err) });
         if (lsp_ops.lspFor(ed, b)) |l| l.didSave(b);
     };
     try startGitJob(ed, .commit, "committing", &.{

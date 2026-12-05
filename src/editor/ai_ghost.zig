@@ -4,6 +4,20 @@ const std = @import("std");
 const Ghost = @import("../ai/Ghost.zig");
 const snippet_ops = @import("snippet_ops.zig");
 const Editor = @import("../Editor.zig");
+const Buffer = @import("../core/Buffer.zig");
+
+/// A gray suggestion at `pos`: `text` is what Tab would insert.
+pub const AiSuggestion = struct {
+    buffer: *Buffer,
+    pos: usize,
+    /// Owned.
+    text: []u8,
+
+    /// What's still ahead of the cursor (typing the suggestion keeps it).
+    pub fn remaining(s: AiSuggestion, cursor: usize) []const u8 {
+        return s.text[@min(cursor - s.pos, s.text.len)..];
+    }
+};
 
 /// Where Ollama is and which model to ask ($OLLAMA_HOST, $ZILE_AI_MODEL).
 pub fn aiConfig() struct { host: []const u8, model: []const u8 } {
@@ -13,14 +27,14 @@ pub fn aiConfig() struct { host: []const u8, model: []const u8 } {
 }
 
 pub fn clearAiSuggestion(ed: *Editor) void {
-    const s = ed.ai_suggestion orelse return;
+    const s = ed.ai.suggestion orelse return;
     ed.gpa.free(s.text);
-    ed.ai_suggestion = null;
+    ed.ai.suggestion = null;
 }
 
 /// The suggestion as it stands at the cursor, if it is still valid there.
 pub fn aiSuggestionHere(ed: *Editor) ?[]const u8 {
-    const s = ed.ai_suggestion orelse return null;
+    const s = ed.ai.suggestion orelse return null;
     if (s.buffer != ed.buffer or ed.mode != .insert) return null;
     const c = ed.view.cursor;
     if (c < s.pos or c - s.pos > s.text.len) return null;
@@ -32,8 +46,8 @@ pub fn aiSuggestionHere(ed: *Editor) ?[]const u8 {
 /// After each key: keep a suggestion that is being typed out, otherwise
 /// drop it and (at a line's end) ask for a new one.
 pub fn updateAi(ed: *Editor) void {
-    if (!ed.options.ai_complete or ed.ai_unreachable or ed.mode != .insert or
-        ed.replaying or ed.cursors.items.len > 0 or ed.cmd_float != null or
+    if (!ed.options.ai_complete or ed.ai.out_of_reach or ed.mode != .insert or
+        ed.multi.replaying or ed.cursors.items.len > 0 or ed.cmd.window != null or
         // A completion asked for by hand is being fetched or shown.
         Editor.ai_fill.busy(ed))
     {
@@ -44,16 +58,16 @@ pub fn updateAi(ed: *Editor) void {
     clearAiSuggestion(ed);
     const b = ed.buffer;
     const c = ed.view.cursor;
-    if (ed.ai_asked) |a| if (a.buffer == b and a.pos == c and a.version == b.edit_version) return;
+    if (ed.ai.asked) |a| if (a.buffer == b and a.pos == c and a.version == b.edit_version) return;
     // Only at the end of a line (or before closing brackets/quotes/;):
     // mid-line guesses from a small model are mostly noise.
     const rest = snippet_ops.restOfLine(ed);
     for (rest) |ch| if (std.mem.indexOfScalar(u8, ")]}\"';,", ch) == null) return;
-    if (ed.ai_offline) return;
+    if (ed.ai.offline) return;
     const t = ed.text();
-    if (ed.ai == null) {
+    if (ed.ai.worker == null) {
         const cfg = aiConfig();
-        ed.ai = Ghost.create(ed.gpa, ed.io, ed.wake_fn, cfg.host, cfg.model) catch return;
+        ed.ai.worker = Ghost.create(ed.gpa, ed.io, ed.wake_fn, cfg.host, cfg.model) catch return;
     }
     const w = window(ed, c);
     const from = w.from;
@@ -61,9 +75,9 @@ pub fn updateAi(ed: *Editor) void {
     const tail: []const u8 = if (to == t.len() and b.final_newline) "\n" else "";
     const suffix = std.mem.concat(ed.gpa, u8, &.{ t.slice(c, to), tail }) catch return;
     defer ed.gpa.free(suffix);
-    ed.ai_gen += 1;
-    ed.ai.?.submit(ed.ai_gen, t.slice(from, c), suffix) catch return;
-    ed.ai_asked = .{ .buffer = b, .pos = c, .version = b.edit_version };
+    ed.ai.gen += 1;
+    ed.ai.worker.?.submit(ed.ai.gen, t.slice(from, c), suffix) catch return;
+    ed.ai.asked = .{ .buffer = b, .pos = c, .version = b.edit_version };
 }
 
 /// What the local model is given of the file: a window around the cursor
@@ -77,17 +91,17 @@ pub fn window(ed: *Editor, c: usize) struct { from: usize, to: usize } {
 
 /// Picks up the model's reply, if it still fits where the cursor is.
 pub fn pollAi(ed: *Editor) void {
-    const g = ed.ai orelse return;
+    const g = ed.ai.worker orelse return;
     const r = g.take() orelse return;
     defer if (r.text) |t| ed.gpa.free(t);
     if (r.failed) {
-        ed.ai_unreachable = true;
+        ed.ai.out_of_reach = true;
         clearAiSuggestion(ed);
         ed.setMessage(.err, "AI completion is off: no answer from Ollama at {s} (SPC t a to try again)", .{g.url});
         return;
     }
-    if (r.gen != ed.ai_gen or ed.mode != .insert) return;
-    const a = ed.ai_asked orelse return;
+    if (r.gen != ed.ai.gen or ed.mode != .insert) return;
+    const a = ed.ai.asked orelse return;
     if (a.buffer != ed.buffer or a.pos != ed.view.cursor or a.version != ed.buffer.edit_version) return;
     const tidied = Ghost.tidy(r.text.?, snippet_ops.restOfLine(ed), 8);
     // Drop lines that only repeat what's already around the cursor.
@@ -102,7 +116,7 @@ pub fn pollAi(ed: *Editor) void {
     const w = window(ed, a.pos);
     if (Ghost.foreignScript(suggestion, t.slice(w.from, w.to))) return;
     clearAiSuggestion(ed);
-    ed.ai_suggestion = .{ .buffer = ed.buffer, .pos = a.pos, .text = ed.gpa.dupe(u8, suggestion) catch return };
+    ed.ai.suggestion = .{ .buffer = ed.buffer, .pos = a.pos, .text = ed.gpa.dupe(u8, suggestion) catch return };
 }
 
 pub const AiPart = enum { all, line, char };

@@ -49,19 +49,19 @@ const image = icon(0xF1C5, "#a074c4");
 const text = icon(0xF15C, "#89e051");
 
 const by_extension = std.StaticStringMap(Icon).initComptime(.{
-    .{ "zig", zig },         .{ "zon", zig },          .{ "c", c_lang },       .{ "h", header },      .{ "cpp", cpp },
-    .{ "cc", cpp },          .{ "hpp", header },       .{ "rs", rust },        .{ "py", python },     .{ "js", javascript },
-    .{ "mjs", javascript },  .{ "jsx", javascript },   .{ "ts", typescript },  .{ "tsx", typescript }, .{ "json", json },
-    .{ "md", markdown },     .{ "lua", lua },          .{ "go", go },          .{ "html", html },     .{ "css", css },
-    .{ "scss", css },        .{ "sh", shell },         .{ "bash", shell },     .{ "zsh", shell },     .{ "fish", shell },
-    .{ "toml", config },     .{ "yaml", config },      .{ "yml", config },     .{ "ini", config },    .{ "conf", config },
-    .{ "lock", lock },       .{ "png", image },        .{ "jpg", image },      .{ "jpeg", image },    .{ "gif", image },
-    .{ "svg", image },       .{ "webp", image },       .{ "txt", text },       .{ "scm", config },
+    .{ "zig", zig },        .{ "zon", zig },        .{ "c", c_lang },      .{ "h", header },       .{ "cpp", cpp },
+    .{ "cc", cpp },         .{ "hpp", header },     .{ "rs", rust },       .{ "py", python },      .{ "js", javascript },
+    .{ "mjs", javascript }, .{ "jsx", javascript }, .{ "ts", typescript }, .{ "tsx", typescript }, .{ "json", json },
+    .{ "md", markdown },    .{ "lua", lua },        .{ "go", go },         .{ "html", html },      .{ "css", css },
+    .{ "scss", css },       .{ "sh", shell },       .{ "bash", shell },    .{ "zsh", shell },      .{ "fish", shell },
+    .{ "toml", config },    .{ "yaml", config },    .{ "yml", config },    .{ "ini", config },     .{ "conf", config },
+    .{ "lock", lock },      .{ "png", image },      .{ "jpg", image },     .{ "jpeg", image },     .{ "gif", image },
+    .{ "svg", image },      .{ "webp", image },     .{ "txt", text },      .{ "scm", config },
 });
 
 const by_name = std.StaticStringMap(Icon).initComptime(.{
-    .{ ".gitignore", git },  .{ ".gitmodules", git }, .{ ".gitattributes", git }, .{ "Makefile", config },
-    .{ "LICENSE", text },    .{ "README", text },     .{ "Cargo.lock", lock },
+    .{ ".gitignore", git }, .{ ".gitmodules", git }, .{ ".gitattributes", git }, .{ "Makefile", config },
+    .{ "LICENSE", text },   .{ "README", text },     .{ "Cargo.lock", lock },
 });
 
 /// The icon for a path; a trailing `/` is a folder.

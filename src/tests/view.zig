@@ -5,6 +5,7 @@ const testing = std.testing;
 const Allocator = std.mem.Allocator;
 const Folds = @import("../core/Folds.zig");
 const notifications = @import("../editor/notifications.zig");
+const indent_guide = @import("../editor/indent_guide.zig");
 const smooth_scrolling = @import("../editor/smooth_scrolling.zig");
 const row_model = @import("../editor/row_model.zig");
 const folding = @import("../editor/folding.zig");
@@ -284,32 +285,32 @@ test "indent guide: appears once the cursor settles in a scope, hides at once on
     defer ed.deinit();
     try ed.feed("j");
     ed.tick();
-    try testing.expectEqual(null, ed.indent_guide); // not yet
+    try testing.expectEqual(null, ed.guide.shown); // not yet
     try testing.expect(notifications.wantsFrames(&ed)); // but a frame is due
     ed.now = notifications.timeAfter(&ed, indent_guide_delay_ms + 20);
-    notifications.tickIndentGuide(&ed);
-    try testing.expectEqual(1, ed.indent_guide.?.scope.first);
+    indent_guide.tickIndentGuide(&ed);
+    try testing.expectEqual(1, ed.guide.shown.?.scope.first);
     // It grows out from the cursor's line, a row every step.
-    try testing.expectEqual(1, ed.indent_guide.?.origin);
-    try testing.expectEqual(0, ed.indent_guide.?.reach(ed.now));
+    try testing.expectEqual(1, ed.guide.shown.?.origin);
+    try testing.expectEqual(0, ed.guide.shown.?.reach(ed.now));
     try testing.expect(notifications.wantsFrames(&ed)); // still growing
     ed.now.nanoseconds += 10 * indent_guide_step_ms * std.time.ns_per_ms;
-    try testing.expectEqual(10, ed.indent_guide.?.reach(ed.now));
+    try testing.expectEqual(10, ed.guide.shown.?.reach(ed.now));
     try testing.expect(!notifications.wantsFrames(&ed)); // done: the block is two rows
     // Within the block it stays; typing a line in it keeps it.
     try ed.feed("j");
-    notifications.tickIndentGuide(&ed);
-    try testing.expectEqual(1, ed.indent_guide.?.scope.first);
+    indent_guide.tickIndentGuide(&ed);
+    try testing.expectEqual(1, ed.guide.shown.?.scope.first);
     try ed.feed("ow;<Esc>");
-    notifications.tickIndentGuide(&ed);
-    try testing.expectEqual(3, ed.indent_guide.?.scope.last);
+    indent_guide.tickIndentGuide(&ed);
+    try testing.expectEqual(3, ed.guide.shown.?.scope.last);
     // On into the next block: gone straight away, back after the delay.
     try ed.feed("3j");
-    notifications.tickIndentGuide(&ed);
-    try testing.expectEqual(null, ed.indent_guide);
+    indent_guide.tickIndentGuide(&ed);
+    try testing.expectEqual(null, ed.guide.shown);
     ed.now = notifications.timeAfter(&ed, 10 * indent_guide_delay_ms); // well past the wait
-    notifications.tickIndentGuide(&ed);
-    try testing.expectEqual(6, ed.indent_guide.?.scope.first);
+    indent_guide.tickIndentGuide(&ed);
+    try testing.expectEqual(6, ed.guide.shown.?.scope.first);
 }
 
 test "TUI: the command editor and the terminal popup are framed with box lines on any size, not a band of cells" {
@@ -321,7 +322,7 @@ test "TUI: the command editor and the terminal popup are framed with box lines o
     var ed = try testEditor("one\ntwo\n");
     defer ed.deinit();
     var font = @import("../ui/Font.zig").cells();
-    const theme = Theme.get(ed.theme_index);
+    const theme = Theme.get(ed.theme.index);
     const border = theme.popup_border;
     // (Odd and even sizes: centered, the boxes would sit half a cell off.)
     for ([_][2]usize{ .{ 80, 30 }, .{ 81, 31 }, .{ 83, 28 } }) |size| for (0..2) |which| {
@@ -477,4 +478,3 @@ test "key hints: a half-typed combo lists what comes next" {
     try ed.feed("3");
     try testing.expect(!key_hints.shown(&ed));
 }
-

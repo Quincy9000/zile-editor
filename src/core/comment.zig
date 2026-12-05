@@ -7,13 +7,13 @@ const Text = @import("Text.zig");
 /// Comment prefix by file extension (without the dot). Files with no entry
 /// use `#` (shell, config files).
 const by_extension = std.StaticStringMap([]const u8).initComptime(.{
-    .{ "zig", "//" },   .{ "zon", "//" },  .{ "c", "//" },    .{ "h", "//" },     .{ "cpp", "//" },  .{ "hpp", "//" },
-    .{ "cc", "//" },    .{ "rs", "//" },   .{ "go", "//" },   .{ "js", "//" },    .{ "ts", "//" },   .{ "jsx", "//" },
-    .{ "tsx", "//" },   .{ "java", "//" }, .{ "kt", "//" },   .{ "swift", "//" }, .{ "cs", "//" },   .{ "json", "//" },
-    .{ "jsonc", "//" }, .{ "json5", "//" }, .{ "glsl", "//" }, .{ "scss", "//" }, .{ "php", "//" },   .{ "dart", "//" }, .{ "odin", "//" },
-    .{ "lua", "--" },   .{ "sql", "--" },  .{ "hs", "--" },   .{ "elm", "--" },   .{ "ada", "--" },  .{ "vim", "\"" },
-    .{ "el", ";;" },    .{ "lisp", ";;" }, .{ "clj", ";;" },  .{ "scm", ";;" },   .{ "ini", ";" },   .{ "asm", ";" },
-    .{ "tex", "%" },    .{ "erl", "%" },   .{ "m", "%" },     .{ "bat", "REM" },
+    .{ "zig", "//" },   .{ "zon", "//" },   .{ "c", "//" },    .{ "h", "//" },     .{ "cpp", "//" },  .{ "hpp", "//" },
+    .{ "cc", "//" },    .{ "rs", "//" },    .{ "go", "//" },   .{ "js", "//" },    .{ "ts", "//" },   .{ "jsx", "//" },
+    .{ "tsx", "//" },   .{ "java", "//" },  .{ "kt", "//" },   .{ "swift", "//" }, .{ "cs", "//" },   .{ "json", "//" },
+    .{ "jsonc", "//" }, .{ "json5", "//" }, .{ "glsl", "//" }, .{ "scss", "//" },  .{ "php", "//" },  .{ "dart", "//" },
+    .{ "odin", "//" },  .{ "lua", "--" },   .{ "sql", "--" },  .{ "hs", "--" },    .{ "elm", "--" },  .{ "ada", "--" },
+    .{ "vim", "\"" },   .{ "el", ";;" },    .{ "lisp", ";;" }, .{ "clj", ";;" },   .{ "scm", ";;" },  .{ "ini", ";" },
+    .{ "asm", ";" },    .{ "tex", "%" },    .{ "erl", "%" },   .{ "m", "%" },      .{ "bat", "REM" },
 });
 
 /// How a line is commented: `open` before it, and `close` after it for
@@ -30,7 +30,7 @@ pub const Style = struct {
 
 /// Comment styles of languages without line comments, by extension.
 const block_by_extension = std.StaticStringMap(Style).initComptime(.{
-    .{ "html", Style.html }, .{ "htm", Style.html }, .{ "xml", Style.html },   .{ "svg", Style.html },
+    .{ "html", Style.html }, .{ "htm", Style.html }, .{ "xml", Style.html },  .{ "svg", Style.html },
     .{ "vue", Style.html },  .{ "md", Style.html },  .{ "css", Style.block }, .{ "less", Style.block },
 });
 

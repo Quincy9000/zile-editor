@@ -4,9 +4,9 @@ const std = @import("std");
 const Buffer = @import("../core/Buffer.zig");
 const Lsp = @import("../lsp/Lsp.zig");
 const Completion = @import("../lsp/Completion.zig");
-const tags = @import("../tags.zig");
-const emmet = @import("../emmet.zig");
-const snippets = @import("../snippets.zig");
+const tags = @import("../editing/tags.zig");
+const emmet = @import("../editing/emmet.zig");
+const snippets = @import("../editing/snippets.zig");
 const Snippet = @import("../lsp/Snippet.zig");
 const indenting = @import("indenting.zig");
 const snippet_ops = @import("snippet_ops.zig");
@@ -31,7 +31,7 @@ pub fn askCompletion(ed: *Editor, l: *Lsp, start: usize) void {
 /// what is left of the word, instead of staying gone until the word is
 /// retyped from its start.
 pub fn afterDeleted(ed: *Editor) void {
-    if (ed.cursors.items.len > 0 or ed.replaying) return;
+    if (ed.cursors.items.len > 0 or ed.multi.replaying) return;
     // The word deleted back to where it began: there is nothing left to
     // complete, and a list kept open would be one of everything (its top
     // taken by the next `(`). After a trigger (`foo.`) the list is that

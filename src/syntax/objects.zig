@@ -85,17 +85,20 @@ const specs = std.StaticStringMap(Spec).initComptime(.{
         .lists = &.{},
         .folds = &.{ "element", "script_element", "style_element", "comment" },
     } },
-    .{ "zig", Spec{
-        .functions = &.{ "function_declaration", "test_declaration" },
-        .classes = &.{ "struct_declaration", "enum_declaration", "union_declaration", "opaque_declaration" },
-        // Call arguments are direct children of call_expression here.
-        .lists = &.{ "parameters", "arguments", "call_expression" },
-        .class_wrappers = &.{"variable_declaration"},
-        .folds = &.{
-            "function_declaration", "test_declaration", "struct_declaration", "enum_declaration",
-            "union_declaration",    "block",            "switch_expression",  "struct_initializer",
+    .{
+        "zig",
+        Spec{
+            .functions = &.{ "function_declaration", "test_declaration" },
+            .classes = &.{ "struct_declaration", "enum_declaration", "union_declaration", "opaque_declaration" },
+            // Call arguments are direct children of call_expression here.
+            .lists = &.{ "parameters", "arguments", "call_expression" },
+            .class_wrappers = &.{"variable_declaration"},
+            .folds = &.{
+                "function_declaration", "test_declaration", "struct_declaration", "enum_declaration",
+                "union_declaration",    "block",            "switch_expression",  "struct_initializer",
+            },
         },
-    } },
+    },
     .{ "c", Spec{
         .functions = &.{"function_definition"},
         .classes = &.{ "struct_specifier", "union_specifier", "enum_specifier" },
@@ -110,30 +113,33 @@ const specs = std.StaticStringMap(Spec).initComptime(.{
         .classes = &.{ "struct_item", "enum_item", "union_item", "impl_item", "trait_item" },
         .lists = &.{ "parameters", "arguments", "type_arguments", "type_parameters" },
         .folds = &.{
-            "function_item", "impl_item", "struct_item", "enum_item",   "trait_item",
+            "function_item", "impl_item", "struct_item", "enum_item",     "trait_item",
             "mod_item",      "block",     "match_block", "block_comment",
         },
     } },
-    .{ "go", Spec{
-        .functions = &.{ "function_declaration", "method_declaration", "func_literal" },
-        .classes = &.{ "struct_type", "interface_type" },
-        .lists = &.{ "parameter_list", "argument_list", "type_arguments", "type_parameter_list" },
-        // `ac` on a struct takes `Foo struct {...}`.
-        .class_wrappers = &.{"type_spec"},
-        .folds = &.{
-            "function_declaration", "method_declaration",          "func_literal",          "block",
-            "type_declaration",     "literal_value",               "import_declaration",    "const_declaration",
-            "var_declaration",      "expression_switch_statement", "type_switch_statement", "select_statement",
-            "comment",
+    .{
+        "go",
+        Spec{
+            .functions = &.{ "function_declaration", "method_declaration", "func_literal" },
+            .classes = &.{ "struct_type", "interface_type" },
+            .lists = &.{ "parameter_list", "argument_list", "type_arguments", "type_parameter_list" },
+            // `ac` on a struct takes `Foo struct {...}`.
+            .class_wrappers = &.{"type_spec"},
+            .folds = &.{
+                "function_declaration", "method_declaration",          "func_literal",          "block",
+                "type_declaration",     "literal_value",               "import_declaration",    "const_declaration",
+                "var_declaration",      "expression_switch_statement", "type_switch_statement", "select_statement",
+                "comment",
+            },
         },
-    } },
+    },
     .{ "lua", Spec{
         .functions = &.{ "function_declaration", "function_definition" },
         .classes = &.{"table_constructor"},
         .lists = &.{ "parameters", "arguments" },
         .folds = &.{
-            "function_declaration", "function_definition", "if_statement",     "for_statement",
-            "while_statement",      "repeat_statement",    "do_statement",     "table_constructor",
+            "function_declaration", "function_definition", "if_statement", "for_statement",
+            "while_statement",      "repeat_statement",    "do_statement", "table_constructor",
             "comment",
         },
     } },
@@ -142,7 +148,7 @@ const specs = std.StaticStringMap(Spec).initComptime(.{
         .classes = &.{"class_definition"},
         .lists = &.{ "parameters", "argument_list" },
         .folds = &.{
-            "function_definition", "class_definition", "if_statement", "for_statement",
+            "function_definition", "class_definition", "if_statement",  "for_statement",
             "while_statement",     "with_statement",   "try_statement", "dictionary",
         },
     } },

@@ -128,13 +128,13 @@ test "mini.jump: f and t reach across lines; ; repeats" {
     defer ed.deinit();
     try ed.feed("fx");
     try expectCursor(&ed, 1, 4);
-    try testing.expect(ed.find_shown);
+    try testing.expect(ed.find.shown);
     try ed.feed(".");
     try expectCursor(&ed, 2, 3);
     try ed.feed("Fa");
     try expectCursor(&ed, 0, 0);
     try ed.feed("l");
-    try testing.expect(!ed.find_shown);
+    try testing.expect(!ed.find.shown);
     // After an operator f and t are vim's: the line only, the exact letter.
     try ed.feed("dtx"); // no x on this line: nothing goes
     try expectText(&ed, "abc\ndef x\nyy x");

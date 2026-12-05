@@ -116,7 +116,7 @@ fn link(s: []const u8) ?Link {
 
 fn entity(s: []const u8) ?struct { text: []const u8, len: usize } {
     const all = [_][2][]const u8{
-        .{ "&lt;", "<" },   .{ "&gt;", ">" },    .{ "&amp;", "&" },
+        .{ "&lt;", "<" },    .{ "&gt;", ">" },   .{ "&amp;", "&" },
         .{ "&quot;", "\"" }, .{ "&nbsp;", " " }, .{ "&#39;", "'" },
     };
     for (all) |e| if (std.mem.startsWith(u8, s, e[0])) return .{ .text = e[1], .len = e[0].len };

@@ -171,8 +171,8 @@ pub fn finishSearchRow(ed: *Editor, rp: RowPos) !void {
     }
     ed.last_search_forward = sp.forward;
     ed.search_highlight = true;
-    ed.snipe_dot = sp.kind == .snipe and sp.return_mode != .operator;
-    ed.find_dot = false;
+    ed.snipe.dot = sp.kind == .snipe and sp.return_mode != .operator;
+    ed.find.dot = false;
     ed.mode = sp.return_mode;
     ed.view.top = sp.origin_top;
     if (sp.return_mode != .operator) jumplist.pushJumpAt(ed, sp.origin);

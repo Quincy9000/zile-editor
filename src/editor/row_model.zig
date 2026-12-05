@@ -6,7 +6,7 @@ const Buffer = @import("../core/Buffer.zig");
 const motions = @import("../core/motions.zig");
 const diff = @import("../git/diff.zig");
 const Lsp = @import("../lsp/Lsp.zig");
-const operators = @import("../operators.zig");
+const operators = @import("../editing/operators.zig");
 const textobjects = @import("../core/textobjects.zig");
 const notifications = @import("notifications.zig");
 const window_ops = @import("window_ops.zig");
@@ -21,10 +21,54 @@ const max_line_hints = Editor.max_line_hints;
 const hint_debounce_ms = Editor.hint_debounce_ms;
 const hintShift = Editor.hintShift;
 const hintVisualToText = Editor.hintVisualToText;
-const Row = Editor.Row;
-const Seg = Editor.Seg;
-const max_segments = Editor.max_segments;
 const max_diagnostic_lists = lsp_ops.max_diagnostic_lists;
+
+/// A screen row: a text line (a closed fold counts as one), or one of the
+/// ghost lines (old HEAD lines of a git hunk) shown before text line `line`.
+pub const Row = struct {
+    line: usize,
+    ghost: ?u32 = null,
+    /// Which screen row of the line: its code lens row first (if any), then
+    /// the pieces it wraps into (0 for a line on one row; always 0 for a
+    /// ghost row).
+    sub: u16 = 0,
+
+    pub fn eql(a: Row, b: Row) bool {
+        return a.line == b.line and a.ghost == b.ghost and a.sub == b.sub;
+    }
+
+    /// Whether `a` is above `b` on screen.
+    pub fn before(a: Row, b: Row) bool {
+        if (a.line != b.line) return a.line < b.line;
+        // Ghost rows come before their line's own rows.
+        if (a.ghost) |ka| {
+            const kb = b.ghost orelse return true;
+            return ka < kb;
+        }
+        if (b.ghost != null) return false;
+        return a.sub < b.sub;
+    }
+};
+
+/// One screen row of a line: visual columns `[start, end)` (inlay hints
+/// counted), drawn `indent` cells in (a wrapped line's later rows line up
+/// under its indentation).
+pub const Seg = struct { start: usize, end: usize, indent: usize };
+
+/// Most rows a line wraps into (longer lines get a last, cut-off row).
+pub const max_segments = 64;
+
+/// The cursor while it is on a ghost line (read-only; yankable).
+pub const GhostCursor = struct {
+    /// The text line the ghost lines are shown before.
+    line: usize,
+    /// Which ghost line.
+    k: u32,
+    /// Byte column in the ghost line.
+    col: usize,
+    /// Visual selection over ghost lines: the anchor's index.
+    anchor: ?u32 = null,
+};
 
 /// The git hunk whose old lines show as ghost lines before text line `line`.
 ///
@@ -71,7 +115,6 @@ pub fn ghostText(ed: *const Editor, line: usize, k: u32) []const u8 {
 pub fn layered(ed: *const Editor) bool {
     return inlay.wraps(ed) or hasLenses(ed) or hasDiagnostics(ed, ed.buffer);
 }
-
 
 /// The rows (wrapped pieces) of `line`, written into `buf`: at least one.
 /// A closed fold's line is one row.
@@ -217,7 +260,7 @@ pub fn lineDiagnostic(ed: *const Editor, line: usize) ?*const Lsp.Diagnostic {
         // Most severe first within a line.
         const on = Lsp.diagnosticsOnLine(list, line);
         if (on.len == 0) continue;
-        if (best == null or @intFromEnum(on[0].severity) < @intFromEnum(best.?.severity)) best = &on[0];
+        if (best == null or @backingInt(on[0].severity) < @backingInt(best.?.severity)) best = &on[0];
     }
     return best;
 }
@@ -345,7 +388,7 @@ fn cursorDiagText(ed: *const Editor, line: usize, segs: []const Seg) ?DiagText {
         diags: []const *const Lsp.Diagnostic,
         fn lt(c: @This(), x: usize, y: usize) bool {
             if (c.at[x] != c.at[y]) return c.at[x] > c.at[y];
-            return @intFromEnum(c.diags[x].severity) < @intFromEnum(c.diags[y].severity);
+            return @backingInt(c.diags[x].severity) < @backingInt(c.diags[y].severity);
         }
     };
     std.mem.sort(usize, order[0..diags.len], Ctx{ .at = at[0..diags.len], .diags = diags }, Ctx.lt);
@@ -609,7 +652,7 @@ pub fn mousePress(ed: *Editor, row: usize, col: usize, clicks: u8) void {
         ed.mouse_drag.?.ghost = .{ .line = g.line, .k = g.k, .last = g.k };
         if (clicks >= 2) {
             ed.mode = .visual;
-            ed.visual_line = true;
+            ed.visual.line = true;
             g.anchor = g.k;
             ed.mouse_drag.?.selected = true;
         }
@@ -641,7 +684,7 @@ pub fn mouseDrag(ed: *Editor, row: usize, col: usize) void {
         start.last = k;
         ed.ghost = .{ .line = start.line, .k = k, .col = 0, .anchor = start.k };
         ed.mode = .visual;
-        ed.visual_line = true;
+        ed.visual.line = true;
         d.selected = true;
         return;
     }
@@ -668,10 +711,10 @@ pub fn mouseRelease(ed: *Editor) void {
     };
     const r = code_motion.visualRange(ed);
     const t = ed.text();
-    const end = if (ed.visual_line) @min(r.end + 1, t.len()) else r.end;
+    const end = if (ed.visual.line) @min(r.end + 1, t.len()) else r.end;
     if (end <= r.start) return;
-    ed.registers.store('+', .yank, t.slice(r.start, end), ed.visual_line) catch return;
-    ed.yank_flash = .{ .buffer = ed.buffer, .start = r.start, .end = end, .linewise = ed.visual_line, .born = ed.now };
+    ed.registers.store('+', .yank, t.slice(r.start, end), ed.visual.line) catch return;
+    ed.yank_flash = .{ .buffer = ed.buffer, .start = r.start, .end = end, .linewise = ed.visual.line, .born = ed.now };
     const lines = t.lineOf(end -| 1) - t.lineOf(r.start) + 1;
     if (lines > 1) notifications.notify(ed, .info, "copied {d} lines", .{lines}) else notifications.notify(ed, .info, "copied {d} characters", .{end - r.start});
 }

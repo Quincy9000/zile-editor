@@ -33,35 +33,35 @@ const max_hex = 4;
 
 /// Insert mode begins or ends: what was typed in it is kept for Ctrl-a.
 pub fn modeChange(ed: *Editor, to: Editor.Mode) void {
-    if (ed.replaying) return;
+    if (ed.multi.replaying) return;
     if (to == .insert and ed.mode != .insert) {
-        ed.insert_typed.clearRetainingCapacity();
-        ed.insert_zero = null;
+        ed.insert.typed.clearRetainingCapacity();
+        ed.insert.zero = null;
     } else if (ed.mode == .insert and to != .insert) {
-        ed.insert_pending = .none;
-        if (ed.insert_typed.items.len == 0) return;
-        ed.insert_last.clearRetainingCapacity();
-        ed.insert_last.appendSlice(ed.gpa, ed.insert_typed.items) catch {};
+        ed.insert.pending = .none;
+        if (ed.insert.typed.items.len == 0) return;
+        ed.insert.last.clearRetainingCapacity();
+        ed.insert.last.appendSlice(ed.gpa, ed.insert.typed.items) catch {};
     }
 }
 
 /// `bytes` went in at the cursor while typing.
 pub fn typed(ed: *Editor, bytes: []const u8) void {
-    if (ed.mode != .insert or ed.replaying) return;
-    ed.insert_typed.appendSlice(ed.gpa, bytes) catch {};
+    if (ed.mode != .insert or ed.multi.replaying) return;
+    ed.insert.typed.appendSlice(ed.gpa, bytes) catch {};
 }
 
 /// The `n` bytes before the cursor were deleted while typing.
 pub fn untyped(ed: *Editor, n: usize) void {
-    if (ed.mode != .insert or ed.replaying) return;
-    ed.insert_typed.shrinkRetainingCapacity(ed.insert_typed.items.len -| n);
+    if (ed.mode != .insert or ed.multi.replaying) return;
+    ed.insert.typed.shrinkRetainingCapacity(ed.insert.typed.items.len -| n);
 }
 
 /// Ctrl-a: what the insert before this one typed, typed again.
 pub fn again(ed: *Editor) !void {
-    if (ed.insert_last.items.len == 0) return ed.setMessage(.info, "nothing typed before to insert again", .{});
+    if (ed.insert.last.items.len == 0) return ed.setMessage(.info, "nothing typed before to insert again", .{});
     // (A copy: typing it is recorded, and may be this insert's own text.)
-    const text = try ed.gpa.dupe(u8, ed.insert_last.items);
+    const text = try ed.gpa.dupe(u8, ed.insert.last.items);
     defer ed.gpa.free(text);
     try ed.insertText(text);
 }
@@ -202,12 +202,12 @@ pub fn shift(ed: *Editor, deeper: bool) !void {
     const now = width(t.slice(t.lineStart(line), motions.firstNonBlank(t, line)), @max(ed.options.tab_width, 1));
     const sw = @max(indenting.indentWidth(ed), 1);
     // `0` Ctrl-d: the 0 just typed goes, and all of the indentation.
-    if (!deeper) if (ed.insert_zero) |z| {
+    if (!deeper) if (ed.insert.zero) |z| {
         const c = ed.view.cursor;
         if (z == c and c > 0 and t.byteAt(c - 1) == '0') {
             untyped(ed, 1);
             try ed.deleteRange(c - 1, c);
-            ed.insert_zero = null;
+            ed.insert.zero = null;
             return setIndent(ed, 0);
         }
     };
@@ -220,7 +220,7 @@ pub fn shift(ed: *Editor, deeper: bool) !void {
 
 /// Ctrl-v / Ctrl-k: the next key (or keys) are theirs.
 pub fn begin(ed: *Editor, what: Pending) void {
-    ed.insert_pending = what;
+    ed.insert.pending = what;
 }
 
 /// The key `ev` as text when taken as it is: its character, a control
@@ -264,19 +264,19 @@ fn put(ed: *Editor, cp: u21) !void {
 /// handled as usual (the key that ends a codepoint's digits).
 pub fn pendingKey(ed: *Editor, ev: KeyEvent) !bool {
     const escape = ev.key == .special and ev.key.special == .escape;
-    const state = ed.insert_pending;
+    const state = ed.insert.pending;
     if (escape) {
-        ed.insert_pending = .none;
+        ed.insert.pending = .none;
         return true;
     }
     switch (state) {
         .none => return false,
         .literal => {
             if (ev.text()) |cp| if (cp == 'u') {
-                ed.insert_pending = .{ .hex = .{} };
+                ed.insert.pending = .{ .hex = .{} };
                 return true;
             };
-            ed.insert_pending = .none;
+            ed.insert.pending = .none;
             if (literal(ev)) |cp| try put(ed, cp);
             return true;
         },
@@ -284,26 +284,26 @@ pub fn pendingKey(ed: *Editor, ev: KeyEvent) !bool {
             if (hexDigit(ev)) |d| {
                 const value = h.value * 16 + d;
                 if (h.digits + 1 == max_hex) {
-                    ed.insert_pending = .none;
+                    ed.insert.pending = .none;
                     try put(ed, value);
-                } else ed.insert_pending = .{ .hex = .{ .value = value, .digits = h.digits + 1 } };
+                } else ed.insert.pending = .{ .hex = .{ .value = value, .digits = h.digits + 1 } };
                 return true;
             }
             // Any other key ends the digits, and is then itself.
-            ed.insert_pending = .none;
+            ed.insert.pending = .none;
             if (h.digits > 0) try put(ed, h.value);
             return false;
         },
         .digraph => |first| {
             const cp = ev.text() orelse {
-                ed.insert_pending = .none;
+                ed.insert.pending = .none;
                 return true;
             };
             if (first == null) {
-                ed.insert_pending = .{ .digraph = cp };
+                ed.insert.pending = .{ .digraph = cp };
                 return true;
             }
-            ed.insert_pending = .none;
+            ed.insert.pending = .none;
             // No such pair: the second key as it is (Vim's way).
             try put(ed, digraphs.find(first.?, cp) orelse cp);
             return true;
@@ -314,7 +314,7 @@ pub fn pendingKey(ed: *Editor, ev: KeyEvent) !bool {
 /// What the status line shows while Ctrl-v or Ctrl-k waits (`^V`, `^Vu00e`,
 /// `^Ka`); empty otherwise.
 pub fn indicator(ed: *const Editor, buf: []u8) []const u8 {
-    return switch (ed.insert_pending) {
+    return switch (ed.insert.pending) {
         .none => "",
         .literal => "^V",
         .hex => |h| blk: {

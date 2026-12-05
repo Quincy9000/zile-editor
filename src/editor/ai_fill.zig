@@ -74,14 +74,14 @@ pub fn envKey(b: Backend) ?[]const u8 {
 
 /// Whether `b` can be asked now (a service: only with its key).
 pub fn available(ed: *const Editor, b: Backend) bool {
-    return fill.available(b, ed.ai_request.key(b));
+    return fill.available(b, ed.ai.request.key(b));
 }
 
 /// The backend that answers. When Anthropic is selected and its key has
 /// gone, that is the local model from here on, and it is said, once.
 pub fn selected(ed: *Editor) Backend {
     const wanted = ed.options.ai_backend;
-    const c = fill.choose(wanted, ed.ai_request.key(wanted));
+    const c = fill.choose(wanted, ed.ai.request.key(wanted));
     if (c.fell_back) {
         ed.options.ai_backend = .local;
         notifications.notify(ed, .info, "No {s}: the local model answers", .{fill.keyName(wanted)});
@@ -123,7 +123,7 @@ pub fn row(ed: *Editor, b: Backend, buf: []u8) Row {
 /// The backend that answers, nothing said.
 fn selectedQuietly(ed: *const Editor) Backend {
     const wanted = ed.options.ai_backend;
-    return fill.choose(wanted, ed.ai_request.key(wanted)).backend;
+    return fill.choose(wanted, ed.ai.request.key(wanted)).backend;
 }
 
 /// The model `b` is asked for: config.zon's, else the service's own.
@@ -145,28 +145,28 @@ fn config(ed: *Editor, b: Backend) fill.Config {
         .local_model = local.model,
         .model = modelOf(ed, b),
         // The key goes only to the one request that needs it.
-        .key = ed.ai_request.key(b) orelse "",
+        .key = ed.ai.request.key(b) orelse "",
     };
 }
 
 /// Something is being asked or shown: the suggestions that come while
 /// typing wait meanwhile.
 pub fn busy(ed: *const Editor) bool {
-    return ed.ai_request.job != null or ed.ai_request.preview != null;
+    return ed.ai.request.job != null or ed.ai.request.preview != null;
 }
 
 fn dropPreview(ed: *Editor) void {
-    const p = ed.ai_request.preview orelse return;
+    const p = ed.ai.request.preview orelse return;
     ed.gpa.free(p.text);
-    ed.ai_request.preview = null;
+    ed.ai.request.preview = null;
 }
 
 /// Stops the question on its way (its request is abandoned).
 fn cancel(ed: *Editor) void {
-    const j = ed.ai_request.job orelse return;
+    const j = ed.ai.request.job orelse return;
     j.destroy();
-    ed.ai_request.job = null;
-    ed.ai_request.asked = null;
+    ed.ai.request.job = null;
+    ed.ai.request.asked = null;
 }
 
 /// The cursor is where the question was asked, in the text as it was.
@@ -178,12 +178,12 @@ fn stillThere(ed: *const Editor, a: Asked) bool {
 /// While an answer is on its way, stops asking instead. From normal mode
 /// the spot is after the cursor's character, as `a` has it.
 pub fn press(ed: *Editor) !void {
-    const s = &ed.ai_request;
+    const s = &ed.ai.request;
     if (s.job != null) {
         cancel(ed);
         return ed.setMessage(.info, "AI completion: stopped asking", .{});
     }
-    if (ed.cmd_float != null) return;
+    if (ed.cmd.window != null) return;
     if (ed.window.term != null or ed.buffer.read_only) return ed.setMessage(.info, "nothing here for a model to complete", .{});
     if (ed.cursors.items.len > 0) return ed.setMessage(.info, "AI completion works at one cursor", .{});
     dropPreview(ed);
@@ -222,7 +222,7 @@ pub fn press(ed: *Editor) !void {
 /// text changed, insert mode ended) is stopped, and a completion on show
 /// that no longer fits where the cursor is goes.
 pub fn afterKey(ed: *Editor) void {
-    const s = &ed.ai_request;
+    const s = &ed.ai.request;
     if (s.asked) |a| if (s.job != null and !stillThere(ed, a)) {
         cancel(ed);
         ed.setMessage(.info, "AI completion: stopped asking (the cursor moved on)", .{});
@@ -233,7 +233,7 @@ pub fn afterKey(ed: *Editor) void {
 /// Each tick: the answer, when it has come, becomes the completion on
 /// show, or what went wrong is said.
 pub fn poll(ed: *Editor) void {
-    const s = &ed.ai_request;
+    const s = &ed.ai.request;
     const j = s.job orelse return;
     if (!j.finished()) return;
     const a = s.asked.?;
@@ -264,7 +264,7 @@ pub fn poll(ed: *Editor) void {
 /// What of the completion on show is still ahead of the cursor, if it
 /// fits there (typing it out keeps the rest on show).
 pub fn previewHere(ed: *const Editor) ?[]const u8 {
-    const p = ed.ai_request.preview orelse return null;
+    const p = ed.ai.request.preview orelse return null;
     if (p.buffer != ed.buffer or ed.mode != .insert) return null;
     const c = ed.view.cursor;
     if (c < p.pos or c - p.pos > p.text.len) return null;
@@ -289,7 +289,7 @@ pub fn accept(ed: *Editor, part: ai_ghost.AiPart) !bool {
 /// For the status line: that a model is being asked, or whose completion
 /// is on show and the keys for it.
 pub fn indicator(ed: *const Editor, buf: []u8) []const u8 {
-    const s = &ed.ai_request;
+    const s = &ed.ai.request;
     if (s.job != null) {
         const a = s.asked orelse return "";
         return std.fmt.bufPrint(buf, "asking {s}… (A-f stops)", .{a.backend.title()}) catch "";

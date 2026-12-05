@@ -170,7 +170,7 @@ fn sortKey(ev: KeyEvent) [2]u32 {
             const lower: u32 = if (cp >= 'A' and cp <= 'Z') cp + 32 else cp;
             break :blk .{ lower, @intFromBool(cp >= 'A' and cp <= 'Z') };
         },
-        .special => |s| .{ 0x110000 + @as(u32, @intFromEnum(s)), 0 },
+        .special => |s| .{ 0x110000 + @as(u32, @backingInt(s)), 0 },
     };
 }
 
@@ -601,7 +601,7 @@ const binding_table = [_]struct { []const Mode, []const u8, []const u8 }{
 /// operator-pending mode; `in(` / `an(` the next one and `iN(` / `aN(` the
 /// previous one (mini.ai); `g[(` / `g](` move to its edges.
 const text_object_table = blk: {
-    const specs = commands.text_object_specs;
+    const specs = @import("../commands/text_objects.zig").text_object_specs;
     var n: usize = 0;
     for (specs) |spec| n += spec.keys.len * (if (spec.seek) 8 else 4);
     var out: [n]struct { []const Mode, []const u8, []const u8 } = undefined;

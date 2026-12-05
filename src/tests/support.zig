@@ -7,7 +7,7 @@ const Io = std.Io;
 const Text = @import("../core/Text.zig");
 const sources = @import("../picker/sources.zig");
 const Syntax = @import("../syntax/Syntax.zig");
-const debugging = @import("../debugging.zig");
+const debugging = @import("../debug/debugging.zig");
 const git_ops = @import("../editor/git_ops.zig");
 const Editor = @import("../Editor.zig");
 const deinit = Editor.deinit;
@@ -198,12 +198,12 @@ pub fn expectVars(vars: []const u8, wanted: []const []const u8) !void {
 /// The boxed prompt being answered in the command editor (a vim window),
 /// if one is: its kind.
 pub fn promptKind(ed: *const Editor) ?Editor.PromptKind {
-    return if (ed.cmd_prompt) |sp| sp.kind else null;
+    return if (ed.cmd.prompt) |sp| sp.kind else null;
 }
 
 /// That prompt's text as it stands in the window.
 pub fn promptText(ed: *Editor) []const u8 {
-    std.debug.assert(ed.cmd_prompt != null and ed.window == ed.cmd_float.?);
+    std.debug.assert(ed.cmd.prompt != null and ed.window == ed.cmd.window.?);
     const t = ed.text();
     return t.slice(0, t.len());
 }
@@ -211,7 +211,7 @@ pub fn promptText(ed: *Editor) []const u8 {
 /// Answers it with `text`: the window's text replaced, then Enter in normal
 /// mode (Esc first when typing; in normal mode Esc would cancel it).
 pub fn answerPrompt(ed: *Editor, text: []const u8) !void {
-    std.debug.assert(ed.cmd_prompt != null and ed.window == ed.cmd_float.?);
+    std.debug.assert(ed.cmd.prompt != null and ed.window == ed.cmd.window.?);
     const t = ed.text();
     t.delete(0, t.len());
     try t.insert(ed.gpa, 0, text);

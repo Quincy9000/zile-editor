@@ -281,7 +281,7 @@ test "bookmarks: m sets, ' and ` go (also as motions), SPC m lists; they cross f
     try testing.expectEqual(.info, ed.message.kind);
 
     try ed.feed("mB"); // a global mark, here in the scratch buffer
-    try ed.openFile("src/pairs.zig");
+    try ed.openFile("src/editing/pairs.zig");
     try ed.feed("5jmc");
     try ed.feed("<cmd:pick_mark>");
     settlePicker(&ed);
@@ -335,7 +335,6 @@ test "bookmarks: m shows a box for one key; the same key again removes; SPC m fi
     try testing.expectEqual('y', ed.marks.items[2].name);
 }
 
-
 test "jumplist picker: the place picked sinks to the bottom, the place left is on top" {
     var ed = try testEditor("a\nb\nc\nd\ne\nf");
     defer ed.deinit();
@@ -387,7 +386,7 @@ test "jumplist: ; flips between files" {
     defer ed.deinit();
     const scratch = ed.buffer;
     try ed.feed("jj");
-    try ed.jumpTo("src/pairs.zig", 0, 0); // (as gd does)
+    try ed.jumpTo("src/editing/pairs.zig", 0, 0); // (as gd does)
     try testing.expect(ed.buffer != scratch);
     const other = ed.buffer;
     try ed.feed("3j");

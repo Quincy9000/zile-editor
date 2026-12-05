@@ -5,7 +5,7 @@ const Io = std.Io;
 const Buffer = @import("../core/Buffer.zig");
 const Lsp = @import("../lsp/Lsp.zig");
 const syntax_objects = @import("../syntax/objects.zig");
-const sql = @import("../sql.zig");
+const sql = @import("../sql/sql.zig");
 const formatting = @import("formatting.zig");
 const notifications = @import("notifications.zig");
 const Editor = @import("../Editor.zig");
@@ -13,9 +13,9 @@ const Editor = @import("../Editor.zig");
 /// A server that wouldn't start. Not installed: said when something needs it
 /// (`gd`, `K`, rename...), not on opening a file. Anything else: said now.
 pub fn serverStartFailed(ed: *Editor, i: usize, err: anyerror) void {
-    ed.lsp_failed[i] = true;
+    ed.lsp_health.failed[i] = true;
     if (err == error.FileNotFound) {
-        ed.lsp_missing[i] = true;
+        ed.lsp_health.missing[i] = true;
         return;
     }
     notifications.notify(ed, .err, "could not start {s}: {s}", .{ Lsp.servers[i].name, @errorName(err) });
@@ -26,12 +26,12 @@ pub fn tickLsp(ed: *Editor) void {
     // its files is open there.
     for (ed.buffers.items) |b| {
         const i = Lsp.serverFor(b) orelse continue;
-        if (ed.lsp_failed[i] or lspFor(ed, b) != null) continue;
+        if (ed.lsp_health.failed[i] or lspFor(ed, b) != null) continue;
         // A Postgres server: once the file's database is known to be one.
         var database_url: ?[]const u8 = null;
         if (Lsp.servers[i].postgres) {
             if (b != ed.buffer) continue;
-            const sc = ed.sql_schema orelse continue;
+            const sc = ed.db.schema orelse continue;
             const client = sql.clientFor(sc.url) orelse continue;
             if (client.client != .psql) continue;
             database_url = sc.url;
@@ -44,7 +44,7 @@ pub fn tickLsp(ed: *Editor) void {
     }
     // Linters (eslint) beside them, in projects set up for them.
     for (ed.buffers.items) |b| for (Lsp.servers, 0..) |srv, i| {
-        if (!srv.linter or ed.lsp_failed[i] or !Lsp.serves(i, b)) continue;
+        if (!srv.linter or ed.lsp_health.failed[i] or !Lsp.serves(i, b)) continue;
         const root = Lsp.bufferRoot(b, ed.cwd);
         const running = for (ed.lsps.items) |l| {
             if (l.index == i and l.wants(b)) break true;
@@ -80,12 +80,12 @@ pub fn serverExited(ed: *Editor, i: usize) void {
     var why_buf: [200]u8 = undefined;
     const why = serverLogTail(ed, i, &why_buf);
     const sep: []const u8 = if (why.len > 0) ": " else "";
-    if (ed.lsp_restarts[i] < max_lsp_restarts) {
-        ed.lsp_restarts[i] += 1;
+    if (ed.lsp_health.restarts[i] < max_lsp_restarts) {
+        ed.lsp_health.restarts[i] += 1;
         notifications.notify(ed, .err, "{s} exited{s}{s} (restarting)", .{ name, sep, why });
         return;
     }
-    ed.lsp_failed[i] = true;
+    ed.lsp_health.failed[i] = true;
     const log = Lsp.logPath(ed.gpa, i);
     defer if (log) |p| ed.gpa.free(p);
     notifications.notify(ed, .err, "{s} exited again{s}{s}; not restarting it (its log: {s})", .{ name, sep, why, log orelse "none" });
@@ -139,9 +139,9 @@ pub fn languageServer(ed: *Editor) ?*Lsp {
     };
     if (lspFor(ed, ed.buffer)) |l| return l;
     const name = Lsp.servers[i].name;
-    if (ed.lsp_missing[i]) {
+    if (ed.lsp_health.missing[i]) {
         ed.setMessage(.err, "{s} isn't installed", .{name});
-    } else if (ed.lsp_failed[i]) ed.setMessage(.err, "{s} is not running", .{name}) else ed.setMessage(.info, "{s} is starting...", .{name});
+    } else if (ed.lsp_health.failed[i]) ed.setMessage(.err, "{s} is not running", .{name}) else ed.setMessage(.info, "{s} is starting...", .{name});
     return null;
 }
 

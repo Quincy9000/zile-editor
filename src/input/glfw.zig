@@ -162,7 +162,7 @@ fn specialKey(key: c_int) ?Special {
         267 => .page_down,
         268 => .home,
         269 => .end,
-        290...301 => @enumFromInt(@intFromEnum(Special.f1) + @as(u8, @intCast(key - 290))),
+        290...301 => @fromBackingInt(@intCast(@backingInt(Special.f1) + @as(u8, @intCast(key - 290)))),
         else => null,
     };
 }

@@ -1,7 +1,7 @@
 //! Window borders and the mouse: the pointer over a border shows resize, dragging moves it.
 
 const Lsp = @import("../lsp/Lsp.zig");
-const Windows = @import("../Windows.zig");
+const Windows = @import("../core/Windows.zig");
 const run_popup = @import("run_popup.zig");
 const Editor = @import("../Editor.zig");
 const resting = @import("resting.zig");
@@ -15,7 +15,7 @@ pub const Pointer = enum { normal, resize_columns, resize_rows };
 /// The border within `slop` of screen point (`x`, `y`), unless something is
 /// open over the windows or text is being selected.
 pub fn borderUnder(ed: *Editor, x: f32, y: f32, slop: Windows.Slop) ?*Windows.Split {
-    if (ed.cmd_float != null or run_popup.popupTerminal(ed) != null or ed.picker != null or ed.mouse_drag != null) return null;
+    if (ed.cmd.window != null or run_popup.popupTerminal(ed) != null or ed.picker != null or ed.mouse_drag != null) return null;
     return ed.windows.borderAt(x, y, slop);
 }
 

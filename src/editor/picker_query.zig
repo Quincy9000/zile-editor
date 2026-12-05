@@ -17,12 +17,12 @@ const OpenTarget = Editor.OpenTarget;
 pub fn pickerQueryKey(ed: *Editor, ev: KeyEvent) !bool {
     const p = ed.picker orelse return false;
     if (ed.pending_len != 0) return false;
-    const pending = ed.query_op != null;
+    const pending = ed.query_edit.op != null;
     if (ev.mods.blocksText() or ev.key != .codepoint) {
         // <Esc> cancels a waiting operator (else it closes the picker).
         if (pending and ev.key == .special and ev.key.special == .escape) {
-            ed.query_op = null;
-            ed.query_obj = null;
+            ed.query_edit.op = null;
+            ed.query_edit.obj = null;
             return true;
         }
         return false;
@@ -31,20 +31,20 @@ pub fn pickerQueryKey(ed: *Editor, ev: KeyEvent) !bool {
     const q = &p.query;
     const len = q.items().len;
 
-    if (ed.query_op) |op| {
-        if (ed.query_obj) |obj| {
-            ed.query_op = null;
-            ed.query_obj = null;
+    if (ed.query_edit.op) |op| {
+        if (ed.query_edit.obj) |obj| {
+            ed.query_edit.op = null;
+            ed.query_edit.obj = null;
             if (cp != 'w' and cp != 'W') return true;
             const r = q.wordObject(q.cursor, obj == 'a', cp == 'W');
             try queryApply(ed, op, r[0], r[1]);
             return true;
         }
         if (cp == 'i' or cp == 'a') {
-            ed.query_obj = @intCast(cp);
+            ed.query_edit.obj = @intCast(cp);
             return true;
         }
-        ed.query_op = null;
+        ed.query_edit.op = null;
         if (cp == op) {
             try queryApply(ed, op, 0, len);
             return true;
@@ -85,7 +85,7 @@ pub fn pickerQueryKey(ed: *Editor, ev: KeyEvent) !bool {
         'C' => try queryApply(ed, 'c', q.cursor, len),
         's' => try queryApply(ed, 'c', q.cursor, q.next(q.cursor)),
         'S' => try queryApply(ed, 'c', 0, len),
-        'd', 'c', 'y' => ed.query_op = @intCast(cp),
+        'd', 'c', 'y' => ed.query_edit.op = @intCast(cp),
         'p', 'P' => {
             const v = ed.registers.get(null) orelse return true;
             const yanked = std.mem.trimEnd(u8, std.mem.sliceTo(v.text, '\n'), "\r");
@@ -97,7 +97,7 @@ pub fn pickerQueryKey(ed: *Editor, ev: KeyEvent) !bool {
             try prompts.inputChanged(ed);
         },
         'u' => {
-            const u = ed.query_undo.pop() orelse return true;
+            const u = ed.query_edit.undo.pop() orelse return true;
             defer ed.gpa.free(u.text);
             try q.set(ed.gpa, u.text);
             q.cursor = @min(u.cursor, q.lastChar());
@@ -155,7 +155,7 @@ pub fn pickerNextScope(ed: *Editor) !void {
         const next = group[(at + step) % group.len];
         closePicker(ed);
         const cmd = commands.find(next.command) orelse continue;
-        ed.runCommand(cmd) catch {};
+        ed.runCommand(cmd) catch |err| return ed.failed("switch pickers", err);
         const np = ed.picker orelse continue;
         if (np.kind != next.kind) continue;
         try np.query.set(ed.gpa, query);
@@ -244,8 +244,8 @@ pub fn pickerRunRow(ed: *Editor, p: *Picker, id: u32) !void {
 /// Remembers the query for `u` (the last 50 changes).
 pub fn querySnapshot(ed: *Editor) !void {
     const p = ed.picker orelse return;
-    if (ed.query_undo.items.len >= 50) ed.gpa.free(ed.query_undo.orderedRemove(0).text);
-    try ed.query_undo.append(ed.gpa, .{ .text = try ed.gpa.dupe(u8, p.query.items()), .cursor = p.query.cursor });
+    if (ed.query_edit.undo.items.len >= 50) ed.gpa.free(ed.query_edit.undo.orderedRemove(0).text);
+    try ed.query_edit.undo.append(ed.gpa, .{ .text = try ed.gpa.dupe(u8, p.query.items()), .cursor = p.query.cursor });
 }
 
 /// `d` / `c` / `y` on query bytes `[start, end)`.
@@ -274,7 +274,7 @@ pub fn restorePickerVisual(ed: *Editor) void {
     ed.picker_visual = null;
     if (v.window != ed.window) return;
     ed.mode = .visual;
-    ed.visual_line = v.line;
+    ed.visual.line = v.line;
 }
 
 /// After a key: a picker opened from a selection closed (a row picked, a
@@ -284,11 +284,11 @@ pub fn selectionAfterPicker(ed: *Editor) void {
     if (ed.picker != null) return;
     const v = ed.picker_visual orelse return;
     ed.picker_visual = null;
-    if (ed.mode != .normal or ed.cmd_float != null) return;
+    if (ed.mode != .normal or ed.cmd.window != null) return;
     if (ed.window != v.window or ed.buffer != v.buffer) return;
     if (ed.view.cursor != v.cursor or ed.view.anchor != v.anchor) return;
     ed.mode = .visual;
-    ed.visual_line = v.line;
+    ed.visual.line = v.line;
 }
 
 /// Whether boolean option `name` is on (null: there is no such option).
@@ -311,7 +311,7 @@ pub fn closePicker(ed: *Editor) void {
         ed.resume_query.appendSlice(ed.gpa, p.query.items()) catch {};
     }
     // Moving through the themes previews them; only Enter keeps one.
-    if (p.base == .themes) ed.theme_index = ed.theme_before;
+    if (p.base == .themes) ed.theme.index = ed.theme.before;
     p.destroy();
     ed.picker = null;
     ed.mode = .normal;

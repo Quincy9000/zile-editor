@@ -285,7 +285,7 @@ test "gV selects the last change, or the last yank" {
     try ed.feed("y");
     try testing.expectEqualStrings("TWO", ed.registers.get(null).?.text);
     try ed.feed("jyygV"); // a linewise yank: the line, linewise
-    try testing.expect(ed.visual_line);
+    try testing.expect(ed.visual.line);
     try testing.expectEqual(1, ed.cursorLine());
 }
 
@@ -312,7 +312,7 @@ test "macros" {
     var ed = try testEditor("1\n2\n3\n4");
     defer ed.deinit();
     try ed.feed("QaA.<Esc>jQ");
-    try testing.expectEqual(null, ed.macro_register);
+    try testing.expectEqual(null, ed.macro.register);
     try ed.feed("2@a");
     try expectText(&ed, "1.\n2.\n3.\n4");
     try ed.feed("@@");
@@ -698,7 +698,7 @@ test "block visual: case operators and leaving with v / Esc" {
     try ed.feed("l<C-v><Esc>");
     try testing.expectEqual(.normal, ed.mode);
     try ed.feed("<C-v>jv");
-    try testing.expect(!ed.visual_block);
+    try testing.expect(!ed.visual.block);
     try testing.expectEqual(.visual, ed.mode);
 }
 

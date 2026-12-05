@@ -6,7 +6,7 @@ const LineInput = @import("../input/LineInput.zig");
 const search = @import("../core/search.zig");
 const Regex = @import("../core/regex.zig");
 const Lsp = @import("../lsp/Lsp.zig");
-const operators = @import("../operators.zig");
+const operators = @import("../editing/operators.zig");
 const file_ops = @import("file_ops.zig");
 const jumplist = @import("jumplist.zig");
 const browser = @import("browser.zig");
@@ -20,10 +20,100 @@ const Editor = @import("../Editor.zig");
 const git_ops = @import("git_ops.zig");
 const lsp_ops = @import("lsp_ops.zig");
 const RowPos = Editor.RowPos;
-const SearchPrompt = Editor.SearchPrompt;
-const SnipeLabel = Editor.SnipeLabel;
-const snipe_keys = Editor.snipe_keys;
-const PromptKind = Editor.PromptKind;
+const GhostCursor = Editor.GhostCursor;
+const Mode = Editor.Mode;
+
+pub const SearchPrompt = struct {
+    input: LineInput = .{},
+    forward: bool,
+    /// Where the cursor and view were, restored on <Esc>.
+    origin: usize,
+    origin_top: usize,
+    /// Where the cursor was if that was a ghost line.
+    origin_ghost: ?GhostCursor = null,
+    return_mode: Mode,
+    had_highlight: bool,
+    kind: PromptKind = .search,
+    /// `select_in`: the selection the matches are looked for in.
+    within_start: usize = 0,
+    within_end: usize = 0,
+    /// `select_in`: its text as a regex (null while it is not one, when the
+    /// text is looked for as it is).
+    regex: ?Regex = null,
+};
+
+pub const PromptKind = enum {
+    /// `/` `?`: incremental search.
+    search,
+    /// `s`: jump as soon as only one match is left on screen.
+    snipe,
+    /// Visual `qf` (Helix's `s`): a cursor on every match inside the
+    /// selection.
+    select_in,
+    /// `SPC l r`: the new name for the symbol at `origin`.
+    rename,
+    /// Git: the commit message (commits all changes).
+    git_commit,
+    /// Git: the URL for remote `origin`.
+    git_remote,
+    /// File operations (`SPC f`): the path to open, save to, move to, copy to.
+    new_file,
+    save_as,
+    rename_file,
+    copy_file,
+    /// The file browser's own operations (`o` `n` `r` `m` in its list): a
+    /// name for a new folder or file, a new name, a new place.
+    browse_new_folder,
+    browse_new_file,
+    browse_rename,
+    browse_move,
+    /// `n` in the scratch pads: a new pad's name.
+    new_pad,
+    rename_pad,
+    /// `c` in `SPC r`: the command that runs after each save in this project.
+    run_on_save,
+    /// `SPC c`, `<C-r>` in the grep picker: the replacement for every match
+    /// (what to find is the form's other field, `Replace.find`).
+    replace,
+
+    /// One-line prompts shown in a centered box (not incremental searches).
+    pub fn boxed(k: PromptKind) bool {
+        return k != .search and k != .snipe and k != .select_in;
+    }
+
+    /// A name, a path, a URL: one line (a commit message can be more).
+    pub fn oneLine(k: PromptKind) bool {
+        return k != .git_commit;
+    }
+
+    pub fn title(k: PromptKind) []const u8 {
+        return switch (k) {
+            .search, .snipe, .select_in => "",
+            .rename => "Rename symbol",
+            .replace => "Replace",
+            .new_pad => "New scratch pad (its name; name.sql makes a SQL one)",
+            .rename_pad => "Rename the scratch pad",
+            .run_on_save => "Run after each save (this project; empty: nothing)",
+            .git_commit => "Commit message (commits all changes)",
+            .git_remote => "Remote URL (origin)",
+            .new_file => "New file (path)",
+            .save_as => "Save as",
+            .rename_file => "Rename / move file to",
+            .copy_file => "Copy file to",
+            .browse_new_folder => "New folder (name)",
+            .browse_new_file => "New file (name)",
+            .browse_rename => "Rename to",
+            .browse_move => "Move to (path)",
+        };
+    }
+};
+
+/// A key shown after a snipe's match: pressing it jumps there.
+pub const SnipeLabel = struct { pos: usize, end: usize, key: u8 };
+
+/// The label keys, for the nearest match first: out from the middle of the
+/// home row, then the row above, then the one below.
+pub const snipe_keys = "ghfjdksla;tyrueiwoqpbnvmcxz";
 
 /// The text input that has focus (picker query or search prompt).
 pub fn activeInput(ed: *Editor) ?*LineInput {
@@ -55,7 +145,7 @@ pub fn inputChanged(ed: *Editor) !void {
 /// Opens the `/` / `?` prompt, or the `s` snipe prompt. Works from normal,
 /// visual and operator-pending mode (`d/foo`, `ds`).
 pub fn startSearch(ed: *Editor, forward: bool, kind: PromptKind) void {
-    ed.snipe_label_count = 0;
+    ed.snipe.label_count = 0;
     ed.search_prompt = .{
         .forward = forward,
         .origin = ed.view.cursor,
@@ -73,20 +163,20 @@ pub fn startSearch(ed: *Editor, forward: bool, kind: PromptKind) void {
 /// its text there (normal mode; empty: typing), Enter in normal mode
 /// answers, Esc cancels. Called after a key or a frame, once the prompt is
 /// set up with its text. The replace form keeps its own box (two fields and
-/// a live preview).
-pub fn promptToEditor(ed: *Editor) !void {
+/// a live preview). If the window can't be made (out of memory), the box
+/// stays and is answered there.
+pub fn promptToEditor(ed: *Editor) void {
     const sp = ed.search_prompt orelse return;
-    if (ed.mode != .search or !sp.kind.boxed() or sp.kind == .replace or ed.cmd_float != null) return;
-    const text = try ed.gpa.dupe(u8, sp.input.items());
+    if (ed.mode != .search or !sp.kind.boxed() or sp.kind == .replace or ed.cmd.window != null) return;
+    const text = ed.gpa.dupe(u8, sp.input.items()) catch return;
     defer ed.gpa.free(text);
     ed.search_prompt = null;
-    ed.cmd_prompt = sp;
+    ed.cmd.prompt = sp;
     ed.mode = .normal;
-    run_popup.editCommand(ed, text, .prompt, null) catch |err| {
-        ed.search_prompt = ed.cmd_prompt;
-        ed.cmd_prompt = null;
+    run_popup.editCommand(ed, text, .prompt, null) catch {
+        ed.search_prompt = ed.cmd.prompt;
+        ed.cmd.prompt = null;
         ed.mode = .search;
-        return err;
     };
 }
 
@@ -102,8 +192,8 @@ pub fn answerParked(ed: *Editor, sp: Editor.SearchPrompt, text: []const u8) !voi
 
 /// The parked prompt given up (the command editor closed without Enter).
 pub fn cancelParked(ed: *Editor) void {
-    const sp = ed.cmd_prompt orelse return;
-    ed.cmd_prompt = null;
+    const sp = ed.cmd.prompt orelse return;
+    ed.cmd.prompt = null;
     ed.search_prompt = sp;
     ed.mode = .search;
     cancelSearch(ed);
@@ -186,7 +276,7 @@ pub fn offsetOf(ed: *Editor, line: usize, col: usize) usize {
 /// there is none). A snipe jumps once a single match is left on screen.
 pub fn searchIncremental(ed: *Editor) !void {
     const sp = &(ed.search_prompt orelse return);
-    ed.snipe_label_count = 0;
+    ed.snipe.label_count = 0;
     if (sp.kind == .replace) return replacing.changed(ed);
     if (sp.kind.boxed()) return;
     if (sp.kind == .select_in) {
@@ -261,7 +351,7 @@ pub fn promptRowMatch(ed: *const Editor, sp: *const SearchPrompt, pattern: searc
 /// The snipe's labels while its prompt is open.
 pub fn snipeLabels(ed: *const Editor) []const SnipeLabel {
     const sp = ed.search_prompt orelse return &.{};
-    return if (sp.kind == .snipe) ed.snipe_label_buf[0..ed.snipe_label_count] else &.{};
+    return if (sp.kind == .snipe) ed.snipe.label_buf[0..ed.snipe.label_count] else &.{};
 }
 
 /// Whether `a` is nearer `origin` than `b`: by lines, then by bytes, the one
@@ -307,8 +397,8 @@ pub fn labelSnipeMatches(ed: *Editor, sp: *const SearchPrompt, pattern: search.P
     for (matches.items) |pos| {
         while (k < snipe_keys.len and continues[snipe_keys[k]]) k += 1;
         if (k == snipe_keys.len) break;
-        ed.snipe_label_buf[ed.snipe_label_count] = .{ .pos = pos, .end = pos + pattern.needle.len, .key = snipe_keys[k] };
-        ed.snipe_label_count += 1;
+        ed.snipe.label_buf[ed.snipe.label_count] = .{ .pos = pos, .end = pos + pattern.needle.len, .key = snipe_keys[k] };
+        ed.snipe.label_count += 1;
         k += 1;
     }
 }
@@ -355,8 +445,8 @@ pub fn finishSearch(ed: *Editor, pos: usize) !void {
     }
     ed.last_search_forward = sp.forward;
     ed.search_highlight = true;
-    ed.snipe_dot = sp.kind == .snipe and sp.return_mode != .operator;
-    ed.find_dot = false;
+    ed.snipe.dot = sp.kind == .snipe and sp.return_mode != .operator;
+    ed.find.dot = false;
     ed.mode = sp.return_mode;
     ed.view.cursor = sp.origin;
     ed.view.top = sp.origin_top;

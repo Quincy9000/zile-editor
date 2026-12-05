@@ -13,53 +13,33 @@ pub const KeyEvent = keys.KeyEvent;
 const km = @import("input/keymap.zig");
 const commands = @import("commands.zig");
 const Picker = @import("picker/Picker.zig");
-const Registers = @import("Registers.zig");
-const LineInput = @import("input/LineInput.zig");
+const Registers = @import("editing/Registers.zig");
 const search = @import("core/search.zig");
 const Regex = @import("core/regex.zig");
-const Folds = @import("core/Folds.zig");
 const diff = @import("git/diff.zig");
-const Git = @import("git/Git.zig");
 const GitJob = @import("git/Job.zig");
 const Lsp = @import("lsp/Lsp.zig");
-const Replace = @import("Replace.zig");
+const Replace = @import("editing/Replace.zig");
 const Chat = @import("ai/Chat.zig");
 const sources = @import("picker/sources.zig");
 const Completion = @import("lsp/Completion.zig");
-const lsp_docs = @import("lsp/docs.zig");
-const ResultGrid = @import("ResultGrid.zig");
-const StoredData = @import("StoredData.zig");
 const syntax_objects = @import("syntax/objects.zig");
-const operators = @import("operators.zig");
-const pairs = @import("pairs.zig");
-const tags = @import("tags.zig");
-const emmet = @import("emmet.zig");
-const snippets = @import("snippets.zig");
-const config = @import("config/config.zig");
-const sql = @import("sql.zig");
-const ZigCheck = @import("ZigCheck.zig");
-const format = @import("format.zig");
-const Ghost = @import("ai/Ghost.zig");
+const operators = @import("editing/operators.zig");
+const tags = @import("editing/tags.zig");
+const sql = @import("sql/sql.zig");
+const ZigCheck = @import("lsp/ZigCheck.zig");
 pub const Claude = @import("ai/Claude.zig");
-const Syntax = @import("syntax/Syntax.zig");
-const History = @import("core/History.zig");
-const Snippet = @import("lsp/Snippet.zig");
-pub const Windows = @import("Windows.zig");
+pub const Windows = @import("core/Windows.zig");
+pub const groups = @import("editor/groups.zig");
 pub const Project = @import("core/Project.zig");
 pub const Terminal = @import("terminal/Terminal.zig");
 const Pty = @import("terminal/Pty.zig");
-const RunMemory = @import("terminal/RunMemory.zig");
-const Debugger = @import("Debugger.zig");
-const debugging = @import("debugging.zig");
+const debugging = @import("debug/debugging.zig");
 pub const run_errors_mod = @import("terminal/errors.zig");
 const textobjects = @import("core/textobjects.zig");
-const textops = @import("textops.zig");
-const indents = @import("core/indent.zig");
-const comment = @import("core/comment.zig");
-const Visits = @import("Visits.zig");
-pub const ColorPicker = @import("ColorPicker.zig");
-const hipatterns = @import("core/hipatterns.zig");
-pub const Session = @import("Session.zig");
+const Visits = @import("state/Visits.zig");
+pub const ColorPicker = @import("editing/ColorPicker.zig");
+pub const Session = @import("state/Session.zig");
 pub const Blame = @import("git/Blame.zig");
 pub const blame = @import("editor/blame.zig");
 pub const bracket_jumps = @import("editor/bracket_jumps.zig");
@@ -68,6 +48,7 @@ pub const state_files = @import("editor/state_files.zig");
 pub const formatting = @import("editor/formatting.zig");
 pub const file_ops = @import("editor/file_ops.zig");
 pub const notifications = @import("editor/notifications.zig");
+pub const indent_guide = @import("editor/indent_guide.zig");
 pub const window_ops = @import("editor/window_ops.zig");
 pub const project_ops = @import("editor/project_ops.zig");
 pub const smooth_scrolling = @import("editor/smooth_scrolling.zig");
@@ -77,6 +58,7 @@ pub const indenting = @import("editor/indenting.zig");
 pub const browser = @import("editor/browser.zig");
 pub const picker_ops = @import("editor/picker_ops.zig");
 pub const picker_query = @import("editor/picker_query.zig");
+pub const key_dispatch = @import("editor/key_dispatch.zig");
 pub const claude_panel = @import("editor/claude_panel.zig");
 pub const quickfix_list = @import("editor/quickfix_list.zig");
 pub const run_popup = @import("editor/run_popup.zig");
@@ -126,86 +108,7 @@ pub const autosave = state_files.autosave;
 
 pub const Mode = km.Mode;
 
-pub const Options = struct {
-    tab_width: usize = 4,
-    /// Insert spaces for <Tab> in insert mode.
-    expand_tab: bool = true,
-    /// Lines kept visible above/below the cursor.
-    scrolloff: usize = 0,
-    // Toggles (SPC t ...):
-    /// Show deleted/changed HEAD lines as ghost lines.
-    ghost_lines: bool = true,
-    /// Line numbers relative to the cursor line.
-    relative_numbers: bool = false,
-    /// Diagnostic messages after the end of lines (wrapped onto rows under
-    /// them). Off: diagnostics are underlined, and the message pops up with
-    /// the cursor or the mouse resting on one (as in Neovim and Helix).
-    diagnostic_text: bool = false,
-    /// The font's ligatures (`->` `!=` `=>` as one sign) in the window; in a
-    /// terminal, the terminal's own setting decides.
-    ligatures: bool = true,
-    /// Close brackets and quotes as they are typed.
-    auto_pairs: bool = true,
-    /// Format a file (language server, else its formatter) when saving it.
-    format_on_save: bool = true,
-    /// AI ghost completion while typing (a local model through Ollama).
-    ai_complete: bool = true,
-    /// Who writes a completion asked for by hand (`SPC a f`): the local
-    /// model, Anthropic's when $ANTHROPIC_API_KEY is set, DeepSeek's when
-    /// $DEEPSEEK_API_KEY (or $DEEPSEEK_API) is.
-    ai_backend: ai_fill.Backend = .local,
-    /// The Anthropic model that is asked.
-    ai_model: []const u8 = "claude-haiku-5-5",
-    /// The DeepSeek model that is asked.
-    deepseek_model: []const u8 = "deepseek-flash",
-    /// Who answers in the conversation (`SPC a a`): Claude, as the CLI is
-    /// signed in, or DeepSeek through the same CLI.
-    chat_backend: Chat.Backend = .claude,
-    /// The conversation's model, effort and permission mode, as picked in
-    /// it (`m`, `e`, `SPC a p`; the CLI's names); empty: the CLI's own.
-    chat_model: []const u8 = "",
-    chat_effort: []const u8 = "",
-    chat_mode: []const u8 = "",
-    /// Todo words and colour literals stand out (mini.hipatterns).
-    highlight_patterns: bool = true,
-    /// Other occurrences of the word under the cursor (mini.cursorword).
-    cursor_word: bool = true,
-    /// A guide line along the cursor's indent scope (mini.indentscope).
-    indent_scope: bool = true,
-    /// Trailing whitespace stands out (mini.trailspace).
-    trailing_space: bool = true,
-    /// Remove trailing whitespace when saving.
-    trim_on_save: bool = false,
-    /// Code lens: the server's notes above definitions (`3 references`).
-    code_lens: bool = true,
-    /// The Files picker's search of your home folder skips `.git` folders,
-    /// `node_modules`, caches and build output (`SPC t`; off: everything
-    /// `rg --files --hidden` lists).
-    home_filter: bool = true,
-    /// The first lines of the scopes the top of the window is inside stay
-    /// pinned there (treesitter-context; `SPC t k`).
-    sticky_context: bool = true,
-    /// Long lines wrap onto more rows, at word boundaries, keeping their
-    /// indent (`SPC t l`); no sideways scrolling then.
-    wrap: bool = true,
-    /// A modified file is written when you leave insert mode, when you
-    /// leave the file (another buffer or window), or zile loses focus.
-    autosave: bool = true,
-    /// File-type icons in pickers (needs a Nerd Font).
-    icons: bool = true,
-    /// Scrolling glides instead of jumping (windows only, not terminals).
-    smooth_scroll: bool = true,
-    /// Who last changed the cursor's line, after its end.
-    git_blame: bool = false,
-    /// Stopped in the debugger: the values a line uses, after its end.
-    debug_values: bool = true,
-    /// Type and parameter labels from the language server, drawn inside the
-    /// code (inlay hints).
-    inlay_hints: bool = true,
-    /// Folders searched (three levels deep) for projects to offer in
-    /// `SPC p p` besides the ones opened before (`projects` in config.zon).
-    project_dirs: []const []const u8 = &.{},
-};
+pub const Options = @import("editor/Options.zig");
 
 pub const View = struct {
     /// Byte offset into the buffer; always on a codepoint boundary.
@@ -244,205 +147,22 @@ pub const View = struct {
     }
 };
 
-/// A screen row: a text line (a closed fold counts as one), or one of the
-/// ghost lines (old HEAD lines of a git hunk) shown before text line `line`.
-pub const Row = struct {
-    line: usize,
-    ghost: ?u32 = null,
-    /// Which screen row of the line: its code lens row first (if any), then
-    /// the pieces it wraps into (0 for a line on one row; always 0 for a
-    /// ghost row).
-    sub: u16 = 0,
-
-    pub fn eql(a: Row, b: Row) bool {
-        return a.line == b.line and a.ghost == b.ghost and a.sub == b.sub;
-    }
-
-    /// Whether `a` is above `b` on screen.
-    pub fn before(a: Row, b: Row) bool {
-        if (a.line != b.line) return a.line < b.line;
-        // Ghost rows come before their line's own rows.
-        if (a.ghost) |ka| {
-            const kb = b.ghost orelse return true;
-            return ka < kb;
-        }
-        if (b.ghost != null) return false;
-        return a.sub < b.sub;
-    }
-};
-
-/// One screen row of a line: visual columns `[start, end)` (inlay hints
-/// counted), drawn `indent` cells in (a wrapped line's later rows line up
-/// under its indentation).
-pub const Seg = struct { start: usize, end: usize, indent: usize };
-
-/// Most rows a line wraps into (longer lines get a last, cut-off row).
-pub const max_segments = 64;
-
-/// The cursor while it is on a ghost line (read-only; yankable).
-pub const GhostCursor = struct {
-    /// The text line the ghost lines are shown before.
-    line: usize,
-    /// Which ghost line.
-    k: u32,
-    /// Byte column in the ghost line.
-    col: usize,
-    /// Visual selection over ghost lines: the anchor's index.
-    anchor: ?u32 = null,
-};
-
-/// A place in the jumplist. `buffer` is null once that buffer is closed;
-/// `path` (owned) reopens it.
-pub const Jump = struct {
-    buffer: ?*Buffer,
-    path: ?[]u8,
-    pos: usize,
-    /// Its file's project: whose `.zilehistory` keeps it.
-    project: ?*const Project = null,
-};
-
-/// A mark (`m{letter}`): lower-case ones belong to their buffer, upper-case
-/// ones are global and remember their file. `path` is owned.
-pub const Mark = struct {
-    /// The key it was set under with `m` (0: Space, no name).
-    name: u21,
-    buffer: ?*Buffer,
-    path: ?[]u8,
-    pos: usize,
-    /// Its file's project: whose `.zilehistory` keeps it.
-    project: ?*const Project = null,
-
-    /// Its name as text (a diamond without one).
-    pub fn shown(m: Mark, buf: *[4]u8) []const u8 {
-        const n = std.unicode.utf8Encode(if (m.name != 0) m.name else 0x25c6, buf) catch return "?";
-        return buf[0..n];
-    }
-};
-
-/// A code action offered by the language server (`SPC l a`). `title`,
-/// `kind` and `json` (the action as the server sent it) are owned.
-pub const CodeAction = struct {
-    title: []u8,
-    kind: []u8,
-    json: []u8,
-    /// The server that offered it (the one to hand it back to).
-    server: ?*Lsp,
-    /// 0: the fix the server prefers; 1: a fix; 2: anything else.
-    rank: u8,
-};
-
-/// A project-wide symbol from the language server (`SPC f w`); owned strings.
-pub const WorkspaceFile = struct {
-    /// As in `WorkspaceSymbol.path`. Owned.
-    path: []u8,
-    /// Empty until the server answers. Names owned.
-    symbols: []@import("syntax/objects.zig").Symbol = &.{},
-};
-
-pub const WorkspaceSymbol = struct {
-    name: []u8,
-    kind: []const u8,
-    path: []u8,
-    line: usize,
-    col: usize,
-};
-
-/// `run`: it runs. `runner`: it runs as a runner command (remembered).
-/// `debug`: it runs under gdb, and is what its runner command debugs as.
-/// `prompt`: a boxed prompt's answer (a file's new name, a commit
-/// message), the prompt parked in `cmd_prompt` meanwhile.
-pub const CommandPurpose = enum { run, runner, debug, claude, claude_inline, prompt };
-
-/// A quickfix entry: a place (0-based line/col) and what's there.
-pub const QuickfixItem = struct {
-    /// Owned. A buffer path (relative to the cwd, or absolute).
-    path: []u8,
-    line: usize,
-    col: usize,
-    /// Owned.
-    text: []u8,
-
-    pub fn deinit(q: QuickfixItem, gpa: Allocator) void {
-        gpa.free(q.path);
-        gpa.free(q.text);
-    }
-};
-
-/// Where a picker opens its choice: this window, or a new split on a side.
-pub const OpenTarget = enum {
-    here,
-    right,
-    below,
-    left,
-    above,
-
-    pub fn dir(t: OpenTarget) ?Windows.Dir {
-        return switch (t) {
-            .here => null,
-            .right => .right,
-            .below => .down,
-            .left => .left,
-            .above => .up,
-        };
-    }
-};
-
-/// A gray suggestion at `pos`: `text` is what Tab would insert.
-pub const AiSuggestion = struct {
-    buffer: *Buffer,
-    pos: usize,
-    /// Owned.
-    text: []u8,
-
-    /// What's still ahead of the cursor (typing the suggestion keeps it).
-    pub fn remaining(s: AiSuggestion, cursor: usize) []const u8 {
-        return s.text[@min(cursor - s.pos, s.text.len)..];
-    }
-};
-
-/// A signature: its label and the active parameter's range in it.
-pub const SignatureHelp = struct {
-    label: []u8,
-    param_start: usize = 0,
-    param_end: usize = 0,
-    /// First line of the documentation (of the parameter, else the call).
-    doc: []u8,
-
-    pub fn deinit(s: SignatureHelp, gpa: Allocator) void {
-        gpa.free(s.label);
-        gpa.free(s.doc);
-    }
-};
-
-/// Filling in a snippet's placeholders: <Tab> / <S-Tab> move between them;
-/// typing over a fresh one replaces it.
-pub const SnippetSession = struct {
-    buffer: *Buffer,
-    /// Byte ranges, kept in place through edits; the last may be the final
-    /// cursor ($0).
-    stops: [][2]usize,
-    has_final: bool,
-    current: usize = 0,
-    /// The current placeholder still holds its default text: the first key
-    /// typed replaces it.
-    fresh: bool = false,
-    /// Past the arguments, at the end of the call: one more <Tab> goes to
-    /// the end of the statement, adding its `;`.
-    at_end: bool = false,
-    /// What was accepted is a call (a function), so it may end with `;`.
-    is_call: bool = false,
-    /// Our own snippets' defaults are code (`catch (${2:err})`): <Esc>
-    /// keeps them. A server's argument placeholders go.
-    keep_defaults: bool = false,
-};
-
-/// A cursor besides the primary one: position, visual anchor, wanted column.
-pub const Cursor = struct {
-    pos: usize,
-    anchor: usize,
-    want_col: ?usize = null,
-};
-
+pub const Row = row_model.Row;
+pub const Seg = row_model.Seg;
+pub const max_segments = row_model.max_segments;
+pub const GhostCursor = row_model.GhostCursor;
+pub const Jump = jumplist.Jump;
+pub const Mark = jumplist.Mark;
+pub const CodeAction = lsp_actions.CodeAction;
+pub const WorkspaceFile = lsp_actions.WorkspaceFile;
+pub const WorkspaceSymbol = lsp_actions.WorkspaceSymbol;
+pub const CommandPurpose = run_popup.CommandPurpose;
+pub const QuickfixItem = quickfix_list.QuickfixItem;
+pub const OpenTarget = picker_ops.OpenTarget;
+pub const AiSuggestion = ai_ghost.AiSuggestion;
+pub const SignatureHelp = signature_help.SignatureHelp;
+pub const SnippetSession = snippet_ops.SnippetSession;
+pub const Cursor = multicursor.Cursor;
 /// An operator waiting for its motion (`d` in `dw`).
 pub const PendingOp = struct {
     op: operators.Operator,
@@ -469,189 +189,26 @@ pub const YankFlash = struct {
     }
 };
 
-pub const SearchPrompt = struct {
-    input: LineInput = .{},
-    forward: bool,
-    /// Where the cursor and view were, restored on <Esc>.
-    origin: usize,
-    origin_top: usize,
-    /// Where the cursor was if that was a ghost line.
-    origin_ghost: ?GhostCursor = null,
-    return_mode: Mode,
-    had_highlight: bool,
-    kind: PromptKind = .search,
-    /// `select_in`: the selection the matches are looked for in.
-    within_start: usize = 0,
-    within_end: usize = 0,
-    /// `select_in`: its text as a regex (null while it is not one, when the
-    /// text is looked for as it is).
-    regex: ?Regex = null,
-};
-
-/// A key shown after a snipe's match: pressing it jumps there.
-pub const SnipeLabel = struct { pos: usize, end: usize, key: u8 };
-
-/// The label keys, for the nearest match first: out from the middle of the
-/// home row, then the row above, then the one below.
-pub const snipe_keys = "ghfjdksla;tyrueiwoqpbnvmcxz";
-
-pub const PromptKind = enum {
-    /// `/` `?`: incremental search.
-    search,
-    /// `s`: jump as soon as only one match is left on screen.
-    snipe,
-    /// Visual `qf` (Helix's `s`): a cursor on every match inside the
-    /// selection.
-    select_in,
-    /// `SPC l r`: the new name for the symbol at `origin`.
-    rename,
-    /// Git: the commit message (commits all changes).
-    git_commit,
-    /// Git: the URL for remote `origin`.
-    git_remote,
-    /// File operations (`SPC f`): the path to open, save to, move to, copy to.
-    new_file,
-    save_as,
-    rename_file,
-    copy_file,
-    /// The file browser's own operations (`o` `n` `r` `m` in its list): a
-    /// name for a new folder or file, a new name, a new place.
-    browse_new_folder,
-    browse_new_file,
-    browse_rename,
-    browse_move,
-    /// `n` in the scratch pads: a new pad's name.
-    new_pad,
-    rename_pad,
-    /// `c` in `SPC r`: the command that runs after each save in this project.
-    run_on_save,
-    /// `SPC c`, `<C-r>` in the grep picker: the replacement for every match
-    /// (what to find is the form's other field, `Replace.find`).
-    replace,
-
-    /// One-line prompts shown in a centered box (not incremental searches).
-    pub fn boxed(k: PromptKind) bool {
-        return k != .search and k != .snipe and k != .select_in;
-    }
-
-    /// A name, a path, a URL: one line (a commit message can be more).
-    pub fn oneLine(k: PromptKind) bool {
-        return k != .git_commit;
-    }
-
-    pub fn title(k: PromptKind) []const u8 {
-        return switch (k) {
-            .search, .snipe, .select_in => "",
-            .rename => "Rename symbol",
-            .replace => "Replace",
-            .new_pad => "New scratch pad (its name; name.sql makes a SQL one)",
-            .rename_pad => "Rename the scratch pad",
-            .run_on_save => "Run after each save (this project; empty: nothing)",
-            .git_commit => "Commit message (commits all changes)",
-            .git_remote => "Remote URL (origin)",
-            .new_file => "New file (path)",
-            .save_as => "Save as",
-            .rename_file => "Rename / move file to",
-            .copy_file => "Copy file to",
-            .browse_new_folder => "New folder (name)",
-            .browse_new_file => "New file (name)",
-            .browse_rename => "Rename to",
-            .browse_move => "Move to (path)",
-        };
-    }
-};
-
+pub const SearchPrompt = prompts.SearchPrompt;
+pub const SnipeLabel = prompts.SnipeLabel;
+pub const snipe_keys = prompts.snipe_keys;
+pub const PromptKind = prompts.PromptKind;
 /// A command waiting for a character argument (`f` in `fx`, `r`, `q`, `@`).
-const AwaitingChar = struct {
+pub const AwaitingChar = struct {
     cmd: *const commands.Command,
     count: usize,
     has_count: bool,
     register: ?u8,
 };
 
-pub const IndentGuide = struct {
-    buffer: *const Buffer,
-    scope: indents.Scope,
-    /// The guide is drawn growing out from this line (where the cursor was
-    /// when it appeared), since this moment.
-    origin: usize = 0,
-    born: Io.Timestamp = .zero,
-
-    /// How many rows the guide has grown from its origin by `now`, each way
-    /// (a fraction while a row is part drawn).
-    pub fn reach(g: IndentGuide, now: Io.Timestamp) f32 {
-        const ms: f32 = @floatFromInt(@divTrunc(g.born.durationTo(now).nanoseconds, std.time.ns_per_ms));
-        return @max(ms, 0) / indent_guide_step_ms;
-    }
-
-    /// Still growing (as far as lines `top..bottom` on screen are concerned).
-    pub fn growing(g: IndentGuide, now: Io.Timestamp, top: usize, bottom: usize) bool {
-        const up = g.origin -| @max(g.scope.first, top);
-        const down = @min(g.scope.last, bottom) -| g.origin;
-        return g.reach(now) < @as(f32, @floatFromInt(@max(up, down)));
-    }
-
-    /// The same block (it may have grown or shrunk at its end while typing).
-    pub fn same(a: ?IndentGuide, b: ?IndentGuide) bool {
-        const x = a orelse return b == null;
-        const y = b orelse return false;
-        return x.buffer == y.buffer and x.scope.first == y.scope.first and x.scope.guide_col == y.scope.guide_col;
-    }
-};
-
-/// How long the cursor's scope must stay the same before its guide is drawn
-/// (mini.indentscope's `draw.delay`).
-pub const indent_guide_delay_ms = 100;
-/// The guide then grows a row every this many milliseconds (mini's
-/// animation: 20 ms a step).
-pub const indent_guide_step_ms = 20;
-
-/// A notification shown at the top right for a few seconds (mini.notify):
-/// things that happen on their own (a language server's progress, a git
-/// command finishing), as opposed to the status line's answer to a key.
-pub const Toast = struct {
-    kind: Message.Kind = .info,
-    /// Progress toasts are found again by key and updated in place.
-    key: u64 = 0,
-    /// Still in progress: stays up until it is done.
-    busy: bool = false,
-    expires: Io.Timestamp = .zero,
-    buf: [160]u8 = undefined,
-    len: usize = 0,
-
-    pub const lifetime_ms = 4000;
-    pub const fade_ms = 500;
-
-    pub fn text(t: *const Toast) []const u8 {
-        return t.buf[0..t.len];
-    }
-
-    pub fn set(t: *Toast, comptime fmt: []const u8, args: anytype) void {
-        var w: Io.Writer = .fixed(&t.buf);
-        w.print(fmt, args) catch {};
-        t.len = w.buffered().len;
-    }
-};
-
-/// A past message or notification (`SPC f n`). `text` is owned.
-pub const HistoryEntry = struct {
-    kind: Message.Kind,
-    text: []u8,
-};
-
+pub const IndentGuide = indent_guide.IndentGuide;
+pub const indent_guide_delay_ms = indent_guide.indent_guide_delay_ms;
+pub const indent_guide_step_ms = indent_guide.indent_guide_step_ms;
+pub const Toast = notifications.Toast;
+pub const HistoryEntry = notifications.HistoryEntry;
 const max_history = 200;
-pub const max_toasts = 6;
-
-pub const Message = struct {
-    pub const Kind = enum { info, err };
-    kind: Kind = .info,
-    buf: [256]u8 = undefined,
-    len: usize = 0,
-
-    pub fn text(m: *const Message) []const u8 {
-        return m.buf[0..m.len];
-    }
-};
+pub const max_toasts = notifications.max_toasts;
+pub const Message = notifications.Message;
 
 gpa: Allocator,
 io: Io,
@@ -676,10 +233,8 @@ picker: ?*Picker = null,
 /// The last closed picker, for `resume_picker`.
 resume_kind: ?Picker.Kind = null,
 resume_query: std.ArrayList(u8) = .empty,
-/// The folder the file browser (`SPC .`) shows: absolute, no trailing slash
-/// (except the root), and its display form ("~/src/").
-browse_dir: std.ArrayList(u8) = .empty,
-browse_label: std.ArrayList(u8) = .empty,
+/// The file browser (`SPC .`).
+browse: groups.Browse = .{},
 /// Wakes the UI loop from worker threads: the front end's wake-up once it
 /// is running (`setFrontEndWake`), a no-op before and in tests.
 wake_fn: *const fn () void = wakeFrontEnd,
@@ -699,69 +254,20 @@ sticky_menu: bool = false,
 /// Extra cursors (multicursor); the primary one is `view`. Each command
 /// typed at the primary is replayed at each of these (see `replayAtCursors`).
 cursors: std.ArrayList(Cursor) = .empty,
-/// Keys of the command in progress at the primary, and the mode it began in.
-multi_keys: std.ArrayList(KeyEvent) = .empty,
-multi_start: struct { mode: Mode = .normal, visual_line: bool = false, version: u64 = 0 } = .{},
-/// Placing cursors (`qp` drops one): the cursors already placed stay where
-/// they are while you move on to where the next goes. It ends with the
-/// first key that changes the text or the mode, which all of them get.
-cursors_placing: bool = false,
-/// The command in progress runs at the primary only (undo, pickers, ...).
-multi_once: bool = false,
-/// Replaying a command at the extra cursors.
-replaying: bool = false,
-/// The primary cursor, set aside while replaying (edits still shift it).
-primary_saved: ?Cursor = null,
+/// How commands are replayed at the extra cursors.
+multi: groups.MultiCursor = .{},
 /// The terminal popup's shell (`SPC r t`), kept running while hidden.
 shell: ?*Terminal = null,
-/// The last command run (`SPC r`), its terminal, and when it started.
+/// The last command run's terminal (`SPC r`); the rest of it is `runner`.
 run: ?*Terminal = null,
-run_command: ?[]u8 = null,
-run_started: Io.Timestamp = .zero,
-/// Where the last run ran (its project root; borrowed).
-run_root: []const u8 = ".",
-/// The memory `run_root` points into, once a command has run.
-run_root_owned: ?[]u8 = null,
-/// The end of the run was reported (printed under its output).
-run_reported: bool = true,
-/// The last run was under the debugger (`r` in its popup debugs it again).
-run_debug: bool = false,
-/// The last run was started with a terminal (the runner's `s`): its popup
-/// shows the shell under its output, to try it (curl a server) while it
-/// runs. Again (`r`, `.`) keeps it; a plain run from the runner doesn't.
-run_split: bool = false,
-/// In that popup the keys go to the shell (else to the run); Ctrl-\ swaps.
-split_keys_shell: bool = true,
-/// The run was ended by leaving its terminal (reported as that, not as a
-/// failure).
-run_stopped: bool = false,
+/// The code runner beyond its terminal (`run`): command, when, where.
+runner: groups.Runner = .{},
 /// Debugging: the session, breakpoints, what to debug (debugging.zig).
 dbg: debugging.State = .{},
-/// The quickfix list (`]q` / `[q`, `SPC f q`): places to step through,
-/// from a run's errors or a picker's results (`<C-q>`).
-quickfix: std.ArrayList(QuickfixItem) = .empty,
-quickfix_title: std.ArrayList(u8) = .empty,
-/// The entry last visited, if any.
-quickfix_index: ?usize = null,
-/// Where the list came from. With none of your own (`none`, `live`) it is
-/// the project's errors as the language server reports them right now,
-/// rebuilt each time it is used; a run's errors or a picker's results
-/// (`<C-q>`) stay until replaced or cleared (`x in the quickfix picker`).
-quickfix_origin: enum { none, live, run, picked } = .none,
-/// Stands in for the language servers' diagnostics (tests).
-live_errors_override: ?[]const QuickfixItem = null,
-/// Errors found in the last run's output (`E` in the runner).
-run_errors: std.ArrayList(run_errors_mod.Error) = .empty,
-/// The command editor (`SPC r c`): a small floating window with its own
-/// scratch buffer, focused while open. Full vim editing works in it.
-cmd_float: ?*Windows.Window = null,
-/// The window to return to when the command editor closes.
-cmd_return: ?*Windows.Window = null,
-/// What Enter in the command editor does with the command.
-cmd_purpose: CommandPurpose = .run,
-/// For `.debug`: the runner command this is the debugger's version of
-/// (owned).
-cmd_from: ?[]u8 = null,
+/// The quickfix list (`SPC f q`).
+quickfix: groups.Quickfix = .{},
+/// The command editor (`SPC r c`) and a prompt answered in it.
+cmd: groups.CommandEditor = .{},
 /// Which terminal the popup shows, if open. Keys go to it.
 popup: ?enum { shell, run } = null,
 /// The popup's size, kept current by the UI (new terminals start at it).
@@ -773,8 +279,6 @@ zoom_reset: bool = false,
 /// Terminal default colors (the UI sets them from the theme).
 term_fg: ?Terminal.Rgb = null,
 term_bg: ?Terminal.Rgb = null,
-/// Where the code runner remembers commands (null: the default location).
-run_memory_path: ?[]u8 = null,
 /// Jumplist (`<C-o>` / `<C-i>`, `SPC f j`): places left by jumps, oldest
 /// first. `jump_index` is the entry being visited, or `jumps.len` when not
 /// moving through the list.
@@ -800,23 +304,12 @@ align_range: operators.Range = .{ .start = 0, .end = 0 },
 exchange_mark: ?struct { buffer: *Buffer, version: u64, range: operators.Range } = null,
 /// The colour wheel (`SPC l c`), while it is open: it takes every key.
 color_picker: ?ColorPicker = null,
-/// The indent scope guide: the scope drawn, and the one waiting to be
-/// (a scope has to hold still for `indent_guide_delay_ms` before its guide
-/// appears, so travelling through a file doesn't flash one per block).
-indent_guide: ?IndentGuide = null,
-indent_candidate: ?IndentGuide = null,
-indent_since: Io.Timestamp = .zero,
-/// The last key was an f/t jump: its other targets are highlighted.
-find_shown: bool = false,
-/// The last thing done was a find (`f`, `t`, `,`...), no change since: `.`
-/// repeats the find instead of the last change.
-find_dot: bool = false,
-/// The same for a snipe (`t`): `.` / `,` go to the next / previous match.
-snipe_dot: bool = false,
-/// The keys that jump to a snipe's matches on screen, nearest match first
-/// (`snipeLabels`).
-snipe_label_buf: [snipe_keys.len]SnipeLabel = undefined,
-snipe_label_count: usize = 0,
+/// The indent scope guide.
+guide: groups.Guide = .{},
+/// The last f/F/t/T.
+find: groups.Find = .{},
+/// Snipe (`t`): repeat and its on-screen labels.
+snipe: groups.Snipe = .{},
 /// What was just yanked, lit for a moment.
 yank_flash: ?YankFlash = null,
 /// The screen column kept while moving up and down through wrapped lines,
@@ -841,11 +334,8 @@ command_seq: u64 = 0,
 tag_link: ?tags.Link = null,
 /// The partner is being changed (not an edit to link anew).
 tag_mirroring: bool = false,
-/// The colour scheme: an index into `theme_names` (set by the UI, which owns
-/// the themes), and the one to go back to if the theme picker is cancelled.
-theme_index: usize = 0,
-theme_names: []const []const u8 = &.{},
-theme_before: usize = 0,
+/// The colour scheme and the one before the theme picker.
+theme: groups.Themes = .{},
 /// Notifications on screen, and every message so far (`SPC f n`).
 toasts: std.ArrayList(Toast) = .empty,
 history: std.ArrayList(HistoryEntry) = .empty,
@@ -861,47 +351,25 @@ wheel_rest: f32 = 0,
 state_dir: ?[]const u8 = null,
 surround_from: u21 = 0,
 op: ?PendingOp = null,
-/// Visual mode selects whole lines (`V`).
-visual_line: bool = false,
-/// Visual mode selects a rectangle of columns (`<C-v>`).
-visual_block: bool = false,
-/// The block's anchor column when it is past the end of its line.
-block_anchor_col: ?usize = null,
-/// Where the cursor was when visual mode began: a yank goes back there.
-visual_origin: usize = 0,
+/// Visual mode: line or block, and where it began.
+visual: groups.Visual = .{},
 /// `Alt-u` grew the selection from these (`Alt-i` goes back), while the
 /// selection is still `grown` in this buffer at this text version.
 grow_stack: std.ArrayList(GrowStep) = .empty,
-/// Vim editing of the picker's query in its normal mode: an operator
-/// waiting (`d` `c` `y`), then `i` / `a` waiting for its object, and the
-/// query as it was before each change (`u`).
-query_op: ?u8 = null,
-query_obj: ?u8 = null,
-query_undo: std.ArrayList(struct { text: []u8, cursor: usize }) = .empty,
 grown: ?struct { buffer: *Buffer, version: u64, range: textobjects.Range } = null,
-/// Last f/F/t/T, for `;` and `,`.
-last_find: ?motions.Find = null,
+/// Vim editing of the picker's query.
+query_edit: groups.QueryEdit = .{},
 
-// Dot repeat: the keys of the change in progress and of the last one.
-capturing: bool = false,
-capture_repeatable: bool = false,
-capture_count: usize = 0,
-change_keys: std.ArrayList(KeyEvent) = .empty,
-last_change: std.ArrayList(KeyEvent) = .empty,
-last_change_count: usize = 0,
+/// Dot repeat: the keys of the change in progress and of the last one.
+dot: groups.DotRepeat = .{},
 
-// Macros.
-macro_register: ?u8 = null,
-macro_keys: std.ArrayList(KeyEvent) = .empty,
-last_macro: ?u8 = null,
+/// Macros: recording and the last one played.
+macro: groups.Macros = .{},
 /// Keys to process before new input (macro playback, `.`).
 queue: std.ArrayList(KeyEvent) = .empty,
 
 /// The `/` or `?` prompt while it is open.
 search_prompt: ?SearchPrompt = null,
-/// A boxed prompt answered in the command editor (a vim window): parked
-/// here while it's open; Enter puts the text back and answers it.
-cmd_prompt: ?SearchPrompt = null,
 /// Find and replace across the project (`SPC c`; `<C-r>` in the grep
 /// picker), while its form is open.
 replace: ?*Replace = null,
@@ -920,21 +388,10 @@ search_highlight: bool = false,
 
 /// Running language servers, by index into `Lsp.servers`, started on demand.
 lsps: std.ArrayList(*Lsp) = .empty,
-/// SQL completion's tables and columns, the SQL buffer they were last
-/// looked up for, and whether a statement that changes tables has run.
-sql_schema: ?*sql.Schema = null,
-/// The last statement run with Ctrl-Enter: running, or its rows (kept for
-/// the results picker to come back to).
-sql_results: ?*sql.Results = null,
+/// SQL: the schema for completion, the last statement run, its grid.
+db: groups.Database = .{},
 /// The "Stored data" row `x` was pressed on once (a second `x` clears it).
 stored_confirm: ?u32 = null,
-/// The results grid over the code (Ctrl-Enter's rows), while it is open.
-grid: ?ResultGrid = null,
-/// `sql_results` has finished and was shown (or said).
-sql_results_seen: bool = true,
-sql_checked: ?*const Buffer = null,
-sql_reload: bool = false,
-sql_fresh: bool = false,
 /// A JS/TS save in progress (`saveChainNext`).
 save_chain: ?struct { buffer: *Buffer, step: enum { start, fix_all, organize, done }, started: Io.Timestamp } = null,
 /// Compile checks of standalone Zig files running, and their results by
@@ -945,22 +402,14 @@ check_results: std.ArrayList(struct { buffer: *Buffer, diags: []Lsp.Diagnostic, 
 merged_diagnostics: std.ArrayList(Lsp.Diagnostic) = .empty,
 /// Linters looked for per project ("index:root" -> absent there).
 linter_checked: std.StringHashMapUnmanaged(bool) = .empty,
-/// A server could not be started or exited; don't keep retrying it.
-lsp_failed: [Lsp.max_servers]bool = @splat(false),
-/// Times each server was restarted after exiting (given up after a few).
-lsp_restarts: [Lsp.max_servers]u8 = @splat(0),
-/// The server's program isn't installed (said when an action needs it).
-lsp_missing: [Lsp.max_servers]bool = @splat(false),
+/// How each language server has fared (failed, restarted, missing).
+lsp_health: groups.LspHealth = .{},
 /// Formatters found missing on a save (said once per session).
 format_missing_told: std.StringHashMapUnmanaged(void) = .empty,
 /// The outline shown by the symbols picker (`SPC f s`).
 symbols: std.ArrayList(syntax_objects.Symbol) = .empty,
 /// The buffer a Yes/No confirmation (`SPC b x`) is about.
 confirm_target: ?*Buffer = null,
-/// The file browser's entry being renamed, moved or deleted, and the one
-/// copied with `yy` (absolute paths; owned).
-browse_target: ?[]u8 = null,
-browse_clip: ?[]u8 = null,
 /// Results of the last definition/references request, for the picker.
 locations: std.ArrayList(Lsp.Location) = .empty,
 /// Hover text shown near the cursor until the next key.
@@ -979,16 +428,8 @@ completion: ?Completion = null,
 signature: ?SignatureHelp = null,
 /// Placeholders of an accepted snippet (function arguments) to fill in.
 snippet: ?SnippetSession = null,
-/// AI ghost completion: the worker (started on first use), the latest
-/// request, and the suggestion shown at the cursor.
-ai: ?*Ghost = null,
-ai_gen: u64 = 0,
-ai_asked: ?struct { buffer: *Buffer, pos: usize, version: u64 } = null,
-ai_suggestion: ?AiSuggestion = null,
-/// The model couldn't be reached: off until toggled again.
-ai_unreachable: bool = false,
-/// A completion asked for by hand: the question on its way, what came.
-ai_request: ai_fill.State = .{},
+/// AI ghost completion and completions asked for by hand.
+ai: groups.Ai = .{},
 /// Claude Code: the connection, its panel's terminal, pending diffs.
 claude: ?*Claude = null,
 /// The editor window to come back to from a terminal window.
@@ -1014,12 +455,8 @@ pad_list: pads.List = .{},
 comparing: ?compare.Pair = null,
 /// What the git pickers list (the diff their rows are of).
 git_lists: git_view.State = .{},
-/// The text side of a bottom panel gone into with Tab (`side_float.zig`):
-/// a window outside the splits (owned), and the window to go back to.
-side_window: ?*Windows.Window = null,
-side_return: ?*Windows.Window = null,
-/// Its buffer is its own (a copy of a row), freed with it.
-side_owned: bool = false,
+/// A bottom panel's text side gone into with Tab.
+side: groups.SideWindow = .{},
 /// The question the notification is up for (a hash of its id; 0: none).
 chat_asked: u64 = 0,
 /// What `SPC a i` was opened on: a file and its selected lines (0-based).
@@ -1027,8 +464,6 @@ claude_ask: ?struct { path: []u8, lines: ?[2]usize } = null,
 /// A selection kept while a box is open on it (`SPC a i`, `SPC a s`): still
 /// drawn in its window, and selected again when the box closes.
 held_visual: ?struct { window: *Windows.Window, line: bool } = null,
-/// Tests never ask a model (they mustn't depend on one running).
-ai_offline: bool = @import("builtin").is_test,
 /// Word start a completion was last requested for, and whether its answer
 /// is still on the way (so a key doesn't ask again for the same thing).
 completion_asked: ?usize = null,
@@ -1066,19 +501,8 @@ ghost: ?GhostCursor = null,
 /// The git command running in the background, if any.
 git_job: ?*GitJob = null,
 
-/// The selections are the matches `s` (or <Tab> in a search) put cursors
-/// on: `i` / `a` / `o` / `O` then type at each (`multicursor.matchKey`),
-/// where in a selection of your own they begin a text object or swap ends.
-matches_selected: bool = false,
-/// Insert mode: Ctrl-v or Ctrl-k waiting for its keys (`insert_keys.zig`).
-insert_pending: insert_keys.Pending = .none,
-/// What this insert has typed so far, and what the one before it typed
-/// (Ctrl-a types that again).
-insert_typed: std.ArrayList(u8) = .empty,
-insert_last: std.ArrayList(u8) = .empty,
-/// Where the cursor was left by a `0` that was the last thing typed (`0`
-/// Ctrl-d takes that 0 and all of the indentation).
-insert_zero: ?usize = null,
+/// Insert mode: pending Ctrl-v/Ctrl-k, what was typed.
+insert: groups.Insert = .{},
 
 /// Keys of the command being typed, for the status line (vim's showcmd).
 showcmd: [16]KeyEvent = undefined,
@@ -1150,7 +574,7 @@ pub fn init(gpa: Allocator, io: Io) !Editor {
 pub fn deinit(ed: *Editor) void {
     if (ed.picker) |p| p.destroy();
     if (ed.pending_choice) |c| c.deinit(ed.gpa);
-    if (ed.cmd_float) |w| {
+    if (ed.cmd.window) |w| {
         // Its buffer isn't in `buffers`.
         if (w != ed.window) w.buffer.deinit(ed.gpa) else ed.buffer.deinit(ed.gpa);
         ed.gpa.destroy(if (w != ed.window) w.buffer else ed.buffer);
@@ -1158,25 +582,17 @@ pub fn deinit(ed: *Editor) void {
     }
     if (ed.shell) |t| t.destroy();
     debugging.deinit(ed);
-    if (ed.cmd_from) |f| ed.gpa.free(f);
+    if (ed.cmd.from) |f| ed.gpa.free(f);
     if (ed.run) |t| t.destroy();
-    if (ed.run_command) |cmd| ed.gpa.free(cmd);
-    if (ed.run_root_owned) |r| ed.gpa.free(r);
-    for (ed.run_errors.items) |e| e.deinit(ed.gpa);
-    ed.run_errors.deinit(ed.gpa);
-    quickfix_list.clearQuickfix(ed);
+    ed.runner.deinit(ed.gpa);
     ed.quickfix.deinit(ed.gpa);
-    ed.quickfix_title.deinit(ed.gpa);
-    if (ed.run_memory_path) |path| ed.gpa.free(path);
     // First: it lays out the window it goes back to (diagnostics and all).
     side_float.close(ed);
     for (ed.lsps.items) |l| l.deinit();
     ed.lsps.deinit(ed.gpa);
     ed.merged_diagnostics.deinit(ed.gpa);
     for (ed.zig_checks.items) |zc| zc.job.destroy();
-    if (ed.sql_schema) |sc| sc.destroy(ed.gpa);
-    if (ed.grid) |*g| g.deinit();
-    if (ed.sql_results) |r| r.destroy(ed.gpa);
+    ed.db.deinit(ed.gpa);
     ed.zig_checks.deinit(ed.gpa);
     for (ed.check_results.items) |r| freeDiagnosticList(ed.gpa, r.diags);
     ed.check_results.deinit(ed.gpa);
@@ -1192,8 +608,8 @@ pub fn deinit(ed: *Editor) void {
     signature_help.closeSignature(ed);
     snippet_ops.endSnippet(ed);
     ai_ghost.clearAiSuggestion(ed);
-    ed.ai_request.deinit(ed.gpa);
-    if (ed.ai) |g| g.destroy();
+    ed.ai.request.deinit(ed.gpa);
+    if (ed.ai.worker) |g| g.destroy();
     if (ed.claude) |c| c.destroy();
     for (ed.shells.items) |t| t.destroy();
     ed.shells.deinit(ed.gpa);
@@ -1208,8 +624,6 @@ pub fn deinit(ed: *Editor) void {
     ed.pad_list.deinit(ed.gpa);
     ed.git_lists.deinit(ed.gpa);
     if (ed.chat) |c| c.destroy();
-    if (ed.browse_target) |p| ed.gpa.free(p);
-    if (ed.browse_clip) |p| ed.gpa.free(p);
     for (ed.buffers.items) |b| {
         b.deinit(ed.gpa);
         ed.gpa.destroy(b);
@@ -1218,8 +632,7 @@ pub fn deinit(ed: *Editor) void {
     ed.windows.deinit();
     ed.window_list.deinit(ed.gpa);
     ed.resume_query.deinit(ed.gpa);
-    ed.browse_dir.deinit(ed.gpa);
-    ed.browse_label.deinit(ed.gpa);
+    ed.browse.deinit(ed.gpa);
     ed.registers.deinit();
     if (ed.git_job) |j| j.destroy();
     for (ed.projects.items) |p| {
@@ -1232,14 +645,13 @@ pub fn deinit(ed: *Editor) void {
         k.deinit(ed.gpa);
     }
     if (ed.search_prompt) |*sp| sp.input.deinit(ed.gpa);
-    if (ed.cmd_prompt) |*sp| sp.input.deinit(ed.gpa);
+    if (ed.cmd.prompt) |*sp| sp.input.deinit(ed.gpa);
     if (ed.replace) |r| r.destroy();
     ed.grow_stack.deinit(ed.gpa);
     ed.format_missing_told.deinit(ed.gpa);
     if (ed.work_dir) |w| ed.gpa.free(w);
     ed.action_query.deinit(ed.gpa);
-    for (ed.query_undo.items) |u| ed.gpa.free(u.text);
-    ed.query_undo.deinit(ed.gpa);
+    ed.query_edit.deinit(ed.gpa);
     blame.dropAllBlames(ed);
     ed.blames.deinit(ed.gpa);
     state_files.saveVisits(ed);
@@ -1248,11 +660,10 @@ pub fn deinit(ed: *Editor) void {
     for (ed.history.items) |h| ed.gpa.free(h.text);
     ed.history.deinit(ed.gpa);
     ed.last_search.deinit(ed.gpa);
-    ed.change_keys.deinit(ed.gpa);
+    ed.dot.deinit(ed.gpa);
     ed.cursors.deinit(ed.gpa);
-    ed.multi_keys.deinit(ed.gpa);
-    ed.insert_typed.deinit(ed.gpa);
-    ed.insert_last.deinit(ed.gpa);
+    ed.multi.deinit(ed.gpa);
+    ed.insert.deinit(ed.gpa);
     for (ed.jumps.items) |j| if (j.path) |p| ed.gpa.free(p);
     ed.jumps.deinit(ed.gpa);
     for (ed.marks.items) |m| if (m.path) |p| ed.gpa.free(p);
@@ -1263,8 +674,7 @@ pub fn deinit(ed: *Editor) void {
     ed.workspace_symbols.deinit(ed.gpa);
     lsp_actions.clearWorkspaceFiles(ed);
     ed.workspace_files.deinit(ed.gpa);
-    ed.last_change.deinit(ed.gpa);
-    ed.macro_keys.deinit(ed.gpa);
+    ed.macro.deinit(ed.gpa);
     ed.queue.deinit(ed.gpa);
     ed.gpa.free(ed.cwd);
     ed.keymap.deinit();
@@ -1324,7 +734,7 @@ pub fn unpeekWindow(ed: *Editor, p: Peek) void {
 pub fn tick(ed: *Editor) void {
     ed.now = Io.Timestamp.now(ed.io, .awake);
     // A boxed prompt opened other than by a key (the mouse): a vim window.
-    prompts.promptToEditor(ed) catch {};
+    prompts.promptToEditor(ed);
     // (A terminal's paste comes other than by a key.)
     run_popup.keepPromptOneLine(ed);
     state_files.keepUndoHistories(ed);
@@ -1342,7 +752,7 @@ pub fn tick(ed: *Editor) void {
         ed.yank_flash = null;
     };
     notifications.pruneToasts(ed);
-    notifications.tickIndentGuide(ed);
+    indent_guide.tickIndentGuide(ed);
     resting.tickCursorRest(ed);
     blame.ensureBlame(ed);
     lsp_ops.tickLsp(ed);
@@ -1363,7 +773,7 @@ pub fn tick(ed: *Editor) void {
 }
 
 /// Whether `cmd` needs a program that isn't installed; if so, says so.
-fn toolMissing(ed: *Editor, cmd: *const commands.Command) bool {
+pub fn toolMissing(ed: *Editor, cmd: *const commands.Command) bool {
     if (cmd.needs.len == 0 or sources.onPath(ed.io, cmd.needs)) return false;
     ed.setMessage(.err, "{s} isn't installed", .{cmd.needs});
     return true;
@@ -1384,387 +794,16 @@ pub fn text(ed: *Editor) *Text {
 }
 
 // ---------------------------------------------------------------------------
-// Input
+// Input (`editor/key_dispatch.zig`)
 
-pub fn handleKey(ed: *Editor, ev: KeyEvent) void {
-    ed.rememberKey(ev);
-    ed.routeKey(ev);
-    picker_query.selectionAfterPicker(ed);
-    run_popup.keepPromptOneLine(ed);
-    // A boxed prompt the key opened (wherever it went: the scratch pads,
-    // a picker) is answered in a vim window, before the next key.
-    prompts.promptToEditor(ed) catch {};
-}
-
-fn routeKey(ed: *Editor, ev: KeyEvent) void {
-    if (color_wheel.colorKey(ed, ev)) return;
-    if (run_popup.popupKey(ed, ev)) return;
-    if (sql_ops.gridKey(ed, ev)) return;
-    if (run_popup.cmdFloatKey(ed, ev)) return;
-    if (side_float.key(ed, ev)) return;
-    if (ed.macro_register == null and compare.key(ed, ev)) return;
-    if (claude_chat.key(ed, ev)) return;
-    if (pads.key(ed, ev)) return;
-    if (ed.macro_register != null) ed.macro_keys.append(ed.gpa, ev) catch {};
-    ed.processKey(ev);
-    // Macro playback and `.` queue keys; a runaway macro (one that calls
-    // itself) is cut off.
-    var budget: usize = 100_000;
-    while (ed.queue.items.len > 0) : (budget -= 1) {
-        if (budget == 0) {
-            ed.queue.clearRetainingCapacity();
-            ed.setMessage(.err, "macro stopped: too many keys (recursive macro?)", .{});
-            break;
-        }
-        ed.processKey(ed.queue.orderedRemove(0));
-    }
-}
-
-fn rememberKey(ed: *Editor, ev: KeyEvent) void {
-    if (ed.recent_len == ed.recent_keys.len) {
-        std.mem.copyForwards(KeyEvent, ed.recent_keys[0 .. ed.recent_len - 1], ed.recent_keys[1..ed.recent_len]);
-        ed.recent_len -= 1;
-    }
-    ed.recent_keys[ed.recent_len] = ev;
-    ed.recent_len += 1;
-}
-
-/// Feeds a key notation string, e.g. "ihello<Esc>". For tests and scripting.
-/// `<cmd:name>` runs command `name` (tests: commands that have no key of
-/// their own, being a row or an action in a picker).
-pub fn feed(ed: *Editor, notation: []const u8) keys.ParseError!void {
-    var i: usize = 0;
-    while (i < notation.len) {
-        if (std.mem.startsWith(u8, notation[i..], "<cmd:")) {
-            const close = std.mem.indexOfScalarPos(u8, notation, i, '>') orelse return error.InvalidNotation;
-            const cmd = commands.find(notation[i + 5 .. close]) orelse return error.InvalidNotation;
-            ed.runCommand(cmd) catch {};
-            prompts.promptToEditor(ed) catch {};
-            // As a key would end: the undo step closes, the view follows.
-            ed.afterKey();
-            ed.scrollToCursor();
-            i = close + 1;
-            continue;
-        }
-        const end = try notationKeyEnd(notation, i);
-        var buf: [1]KeyEvent = undefined;
-        const seq = try keys.parseSequence(notation[i..end], &buf);
-        ed.handleKey(seq[0]);
-        i = end;
-    }
-}
-
-/// End of the single key notation starting at `i` ("x", "<C-w>", "é").
-fn notationKeyEnd(notation: []const u8, i: usize) keys.ParseError!usize {
-    if (notation[i] == '<') {
-        if (std.mem.indexOfScalarPos(u8, notation, i, '>')) |close| return close + 1;
-        return error.InvalidNotation;
-    }
-    const n = std.unicode.utf8ByteSequenceLength(notation[i]) catch return error.InvalidNotation;
-    return @min(i + n, notation.len);
-}
-
-/// Queues key notation to run before new input (`count` times), ahead of
-/// anything already queued so nested macros run in order.
-pub fn queueNotation(ed: *Editor, notation: []const u8, count: usize) !void {
-    var parsed: std.ArrayList(KeyEvent) = .empty;
-    defer parsed.deinit(ed.gpa);
-    for (0..count) |_| {
-        var i: usize = 0;
-        while (i < notation.len) {
-            const end = try notationKeyEnd(notation, i);
-            var buf: [1]KeyEvent = undefined;
-            const seq = try keys.parseSequence(notation[i..end], &buf);
-            try parsed.append(ed.gpa, seq[0]);
-            i = end;
-        }
-    }
-    try ed.queue.insertSlice(ed.gpa, 0, parsed.items);
-}
-
-pub fn processKey(ed: *Editor, ev: KeyEvent) void {
-    // Ghost rows must reflect the latest edits (macros and `.` replay many
-    // keys between frames). Cheap when nothing changed.
-    git_ops.updateGit(ed);
-    // Hover text disappears on the next key.
-    if (ed.hover) |h| {
-        ed.gpa.free(h);
-        ed.hover = null;
-    }
-    if (ed.mode != .insert and ed.mode != .picker and ed.mode != .picker_normal and ed.mode != .search and ed.showcmd_len < ed.showcmd.len) {
-        ed.showcmd[ed.showcmd_len] = ev;
-        ed.showcmd_len += 1;
-    }
-    // To notice a deletion in insert mode (completion follows it).
-    const buffer_before = ed.buffer;
-    const len_before = ed.text().len();
-    const multi = ed.cursors.items.len > 0;
-    if (multi) {
-        if (ed.multi_keys.items.len == 0) {
-            ed.multi_start = .{ .mode = ed.mode, .visual_line = ed.visual_line, .version = ed.buffer.edit_version };
-            ed.multi_once = false;
-        }
-        ed.multi_keys.append(ed.gpa, ev) catch {};
-    }
-    const typing = ed.mode == .insert;
-    ed.handleKeyInner(ev) catch |err| {
-        ed.setMessage(.err, "error: {s}", .{@errorName(err)});
-        ed.resetCommand();
-    };
-    if (multi) multicursor.multiAfterKey(ed);
-    // (After the other cursors had the key too: they are matches until then.)
-    if (ed.mode != .visual) ed.matches_selected = false;
-    // A boxed prompt it opened is answered in a vim window.
-    prompts.promptToEditor(ed) catch {};
-    ed.afterKey();
-    // Autosave: what was just typed is written when insert mode is left
-    // (after the undo step is closed, so the file isn't "modified" still).
-    if (typing and ed.mode == .normal and ed.buffer == buffer_before) state_files.autosave(ed, ed.buffer);
-    row_model.clampToFolds(ed);
-    // Typing text (insert mode, a prompt) isn't a pending command.
-    if (ed.mode == .insert or ed.mode == .search) ed.showcmd_len = 0;
-    if (ed.completion != null) completion_ops.refreshCompletion(ed) catch after_typing.closeCompletion(ed);
-    if (ed.mode == .insert and ed.buffer == buffer_before and ed.text().len() < len_before) completion_ops.afterDeleted(ed);
-    if (ed.mode != .insert) {
-        ed.completion_asked = null;
-        signature_help.closeSignature(ed);
-        snippet_ops.endSnippet(ed);
-    }
-    ai_fill.afterKey(ed);
-    ai_ghost.updateAi(ed);
-    ed.scrollToCursor();
-}
-
-/// Nothing half-typed: no pending keys, count, register, operator or argument.
-pub fn isIdle(ed: *const Editor) bool {
-    return ed.mode != .insert and ed.mode != .operator and ed.mode != .search and ed.pending_len == 0 and ed.count == 0 and
-        ed.register == null and !ed.awaiting_register and ed.awaiting_char == null;
-}
-
-/// Ends a command: commits the undo group and finishes dot-repeat capture.
-pub fn afterKey(ed: *Editor) void {
-    // A renamed tag's partner follows as you type, in the same undo step.
-    tags.sync(ed);
-    if (!ed.isIdle()) return;
-    ed.command_seq +%= 1;
-    const b = ed.buffer;
-    b.history.commit(ed.gpa) catch {};
-    b.modified = b.history.isModified();
-    if (ed.capturing) {
-        if (ed.capture_repeatable) {
-            ed.last_change.clearRetainingCapacity();
-            ed.last_change.appendSlice(ed.gpa, ed.change_keys.items) catch {};
-            ed.last_change_count = ed.capture_count;
-            ed.find_dot = false;
-            ed.snipe_dot = false;
-        }
-        ed.capturing = false;
-    }
-    ed.showcmd_len = 0;
-}
-
-/// Abandons a half-typed command (after an error or <Esc>).
-pub fn resetCommand(ed: *Editor) void {
-    ed.pending_len = 0;
-    ed.count = 0;
-    ed.register = null;
-    ed.awaiting_register = false;
-    ed.awaiting_char = null;
-    ed.capture_repeatable = false;
-    if (ed.mode == .operator) ed.setMode(.normal);
-    ed.op = null;
-}
-
-pub fn handleKeyInner(ed: *Editor, ev: KeyEvent) !void {
-    // A message stays up until the next command starts.
-    if (ed.isIdle() and ed.mode != .picker and ed.mode != .picker_normal) ed.clearMessage();
-
-    // `"x`: the register for the next command.
-    if (ed.awaiting_register) {
-        ed.awaiting_register = false;
-        if (ev.text()) |cp| if (Registers.isValidName(cp)) {
-            ed.register = @intCast(cp);
-            return;
-        };
-        return ed.resetCommand();
-    }
-
-    // Insert mode's Ctrl-v / Ctrl-k: the keys they wait for.
-    if (ed.mode == .insert and ed.insert_pending != .none) {
-        if (try insert_keys.pendingKey(ed, ev)) {
-            if (ed.capturing) try ed.change_keys.append(ed.gpa, ev);
-            return;
-        }
-    }
-
-    // A picker's actions: Ctrl keys in either mode; in normal mode its
-    // letters (and a menu's row keys), then vim keys edit the query.
-    if ((ed.mode == .picker or ed.mode == .picker_normal) and try picker_query.openInKey(ed, ev)) return;
-    if ((ed.mode == .picker or ed.mode == .picker_normal) and try picker_query.pickerCtrlAction(ed, ev)) return;
-    if (ed.mode == .picker_normal and try picker_query.pickerQueryKey(ed, ev)) return;
-
-    // The character argument of f/t/r/q/@.
-    if (ed.awaiting_char) |a| {
-        ed.awaiting_char = null;
-        const cp = ev.text() orelse return ed.resetCommand();
-        if (ed.capturing) try ed.change_keys.append(ed.gpa, ev);
-        return a.cmd.run(.{ .ed = ed, .count = a.count, .has_count = a.has_count, .register = a.register, .char = cp });
-    }
-
-    // On the matches `s` selected: i / a / o / O type at each of them.
-    if (ed.mode == .visual and ed.matches_selected and ed.pending_len == 0 and ed.count == 0) {
-        if (ev.text()) |cp| if (try multicursor.matchKey(ed, cp)) return;
-    }
-
-    // On a rewrite or a proposed change: Enter takes it, Esc drops it.
-    if (ed.mode == .normal and ed.pending_len == 0 and ed.count == 0 and !ev.mods.any() and ev.key == .special) {
-        const k = ev.key.special;
-        if ((k == .enter or k == .escape) and claude_panel.proposalKey(ed, k == .enter)) return;
-    }
-
-    const commandish = ed.mode == .normal or ed.mode == .visual or ed.mode == .operator;
-    const plain = !ev.mods.blocksText() and ev.key == .codepoint;
-    if (commandish and ed.pending_len == 0 and plain) {
-        const cp = ev.key.codepoint;
-        // Counts: "3w", "d2w". A leading 0 is the line_start motion.
-        if ((cp >= '1' and cp <= '9') or (cp == '0' and ed.count > 0)) {
-            ed.count = ed.count *| 10 +| (cp - '0');
-            if (ed.capturing and ed.mode == .operator) try ed.change_keys.append(ed.gpa, ev);
-            return;
-        }
-        if (cp == '"' and ed.mode != .operator) {
-            ed.awaiting_register = true;
-            return;
-        }
-        // `Q` while recording stops the recording.
-        if (cp == 'Q' and ed.mode == .normal and ed.macro_register != null) return code_motion.stopMacro(ed);
-    }
-
-    // Start capturing a possible change for `.`.
-    if (ed.mode == .normal and !ed.capturing and !ed.replaying and ed.pending_len == 0) {
-        ed.capturing = true;
-        ed.capture_repeatable = false;
-        ed.capture_count = ed.count;
-        ed.change_keys.clearRetainingCapacity();
-    }
-    if (ed.capturing) try ed.change_keys.append(ed.gpa, ev);
-
-    if (ed.pending_len == ed.pending.len) ed.pending_len = 0;
-    ed.pending[ed.pending_len] = ev;
-    ed.pending_len += 1;
-    const seq = ed.pending[0..ed.pending_len];
-
-    switch (ed.keymap.lookup(ed.mode, seq)) {
-        .prefix => return,
-        .command => |cmd| {
-            var count = ed.count;
-            var has_count = count != 0;
-            // In operator-pending mode the counts multiply: 2d3w = 6 words.
-            if (ed.mode == .operator) if (ed.op) |op| if (op.has_count) {
-                count = @max(count, 1) * op.count;
-                has_count = true;
-            };
-            const register = ed.register;
-            // The command editor holds its own scratch buffer: leader menus
-            // (buffers, windows, files...) would pull it out from under it.
-            if (ed.cmd_float != null and seq[0].key == .codepoint and seq[0].key.codepoint == ' ') {
-                ed.resetCommand();
-                return ed.setMessage(.info, "close the command editor first (<Esc> in normal mode)", .{});
-            }
-            // Leader menus, undo, `.` and the like act once, not per cursor.
-            if (cmd.jump and !ed.replaying and (ed.mode == .normal or ed.mode == .visual)) {
-                jumplist.pushJump(ed);
-                if (cmd.in_view) ed.center_from = null;
-            }
-            if (cmd.once or (seq[0].key == .codepoint and seq[0].key.codepoint == ' ')) ed.multi_once = true;
-            ed.pending_len = 0;
-            ed.count = 0;
-            ed.register = null;
-            if (ed.buffer.read_only and cmd.repeat) {
-                ed.resetCommand();
-                return ed.setMessage(.info, "this is read-only: y copies{s}", .{""});
-            }
-            if (ed.ghost != null and !cmd.ghost) {
-                // Ghost lines are read-only; other commands act on the text.
-                if (cmd.repeat or ed.mode == .operator) {
-                    ed.resetCommand();
-                    return ed.setMessage(.err, "ghost lines are read-only: yy copies, SPC g r restores", .{});
-                }
-                ed.ghost = null;
-                if (ed.mode == .visual) code_motion.exitVisual(ed);
-            }
-            if (cmd.repeat) ed.capture_repeatable = true;
-            ed.find_shown = false;
-            // A `0` is only Ctrl-d's when nothing came between them.
-            if (ed.mode == .insert and !std.mem.eql(u8, cmd.name, "insert_dedent")) ed.insert_zero = null;
-            if (cmd.takes_char) {
-                ed.awaiting_char = .{ .cmd = cmd, .count = @max(count, 1), .has_count = has_count, .register = register };
-                return;
-            }
-            if (ed.toolMissing(cmd)) return;
-            const typing = ed.mode == .insert;
-            try cmd.run(.{
-                .ed = ed,
-                .count = @max(count, 1),
-                .has_count = has_count,
-                .register = register,
-            });
-            // What the command that begins an insert puts in itself (the new
-            // line of `o`) isn't something typed.
-            if (!typing and ed.mode == .insert and !ed.replaying) ed.insert_typed.clearRetainingCapacity();
-            // A sticky command keeps its menu open: the prefix stays typed.
-            if (cmd.sticky and seq.len > 1 and ed.mode == .normal) {
-                ed.pending_len = seq.len - 1;
-                ed.sticky_menu = true;
-                // The typed-keys indicator shows the menu we're in.
-                const n = @min(ed.pending_len, ed.showcmd.len);
-                @memcpy(ed.showcmd[0..n], ed.pending[0..n]);
-                ed.showcmd_len = n;
-            } else ed.sticky_menu = false;
-        },
-        .none => {
-            // A key the open (sticky) menu doesn't have leaves it and then
-            // acts as usual.
-            if (ed.sticky_menu and seq.len > 1) {
-                ed.sticky_menu = false;
-                ed.pending_len = 0;
-                ed.count = 0;
-                return ed.handleKeyInner(ev);
-            }
-            // <Esc> after a half-typed combo (`vi<Esc>`) drops it and then is
-            // the mode's own <Esc>: visual mode ends.
-            const escape = ev.key == .special and ev.key.special == .escape and !ev.mods.any();
-            if (escape and seq.len > 1 and (ed.mode == .normal or ed.mode == .visual or ed.mode == .operator)) {
-                ed.pending_len = 0;
-                ed.count = 0;
-                return ed.handleKeyInner(ev);
-            }
-            ed.pending_len = 0;
-            ed.count = 0;
-            // Unbound keys in insert and picker modes are text, including any
-            // keys held back as a possible multi-key binding prefix.
-            switch (ed.mode) {
-                .normal, .visual => ed.register = null,
-                .operator => ed.resetCommand(),
-                .insert => for (seq) |k| if (k.text()) |cp| {
-                    try snippet_ops.snippetTypeOver(ed);
-                    if (!try tags.typed(ed, cp) and !try pairs.typed(ed, cp)) try ed.insertCodepoint(cp);
-                    ed.insert_zero = if (cp == '0') ed.view.cursor else null;
-                    if (cp == '}' or cp == ')' or cp == ']') try indenting.dedentCloser(ed);
-                    after_typing.afterTyped(ed, cp);
-                },
-                // Unbound keys while moving through results do nothing.
-                .picker_normal => {},
-                .picker, .search => {
-                    if (seq.len == 1) if (seq[0].text()) |cp| if (try prompts.takeSnipeLabel(ed, cp)) return;
-                    const input = prompts.activeInput(ed) orelse return;
-                    for (seq) |k| if (k.text()) |cp| try input.insert(ed.gpa, cp);
-                    try prompts.inputChanged(ed);
-                },
-            }
-        },
-    }
-}
+pub const handleKey = key_dispatch.handleKey;
+pub const feed = key_dispatch.feed;
+pub const queueNotation = key_dispatch.queueNotation;
+pub const processKey = key_dispatch.processKey;
+pub const isIdle = key_dispatch.isIdle;
+pub const afterKey = key_dispatch.afterKey;
+pub const resetCommand = key_dispatch.resetCommand;
+pub const handleKeyInner = key_dispatch.handleKeyInner;
 
 // ---------------------------------------------------------------------------
 // Operators, visual mode, dot repeat, macros
@@ -1783,7 +822,7 @@ pub fn applyPending(ed: *Editor, r: operators.Range) !void {
     try operators.apply(ed, op.op, r, op.register);
     // A yank leaves the cursor at the end of what it took: its last
     // character, or the last of its lines.
-    if (op.op == .yank and !ed.replaying) {
+    if (op.op == .yank and !ed.multi.replaying) {
         const t = ed.text();
         if (r.linewise) {
             const last = t.lineOf(@min(r.end, t.len()));
@@ -1817,11 +856,11 @@ pub fn pendingOperator(ed: *const Editor) ?operators.Operator {
 
 pub fn enterVisual(ed: *Editor, line: bool) void {
     ed.mode = .visual;
-    ed.visual_line = line;
-    ed.visual_block = false;
-    ed.block_anchor_col = null;
+    ed.visual.line = line;
+    ed.visual.block = false;
+    ed.visual.block_anchor_col = null;
     ed.view.anchor = ed.view.cursor;
-    ed.visual_origin = ed.view.cursor;
+    ed.visual.origin = ed.view.cursor;
 }
 
 // ---------------------------------------------------------------------------
@@ -1952,7 +991,7 @@ pub fn scrollLines(ed: *Editor, delta: isize) void {
 /// Keeps `last_changed` up to date for an edit replacing `[start, end)`
 /// with `inserted` bytes: within one command the ranges merge.
 fn noteChange(ed: *Editor, start: usize, end: usize, inserted: usize) void {
-    if (ed.replaying) return;
+    if (ed.multi.replaying) return;
     const removed = end - start;
     if (ed.last_changed) |*lc| if (lc.buffer == ed.buffer and lc.group == ed.command_seq and !lc.linewise) {
         // Shift the old range like the text around it, then take in the edit.
@@ -2137,7 +1176,7 @@ pub fn openArg(ed: *Editor, path: []const u8) void {
     if (st != null and st.?.kind == .directory) {
         if (Project.detect(ed.io, abs)) |f| project_ops.enterProject(ed, project_ops.internProject(ed, f.root, f.git));
         browser.setBrowseDir(ed, abs) catch return;
-        ed.openPicker(.browse, "") catch {};
+        ed.openPicker(.browse, "") catch |err| ed.failed("show the folder", err);
         return;
     }
     ed.openFile(abs) catch |err| ed.setMessage(.err, "could not open {s}: {s}", .{ path, @errorName(err) });
@@ -2153,7 +1192,7 @@ pub fn switchTo(ed: *Editor, b: *Buffer) void {
     }
     // The box (command editor, Tell Claude...) gets out of the way: its
     // window holds only its own text.
-    if (ed.cmd_float) |w| if (w == ed.window) {
+    if (ed.cmd.window) |w| if (w == ed.window) {
         run_popup.closeCommandEditor(ed);
         if (b == ed.buffer) return;
     };
@@ -2184,7 +1223,7 @@ fn activate(ed: *Editor, b: *Buffer) void {
 /// Closes `b`. Refuses (with a message) if it has unsaved changes. Closing the
 /// last buffer leaves an empty scratch buffer.
 pub fn killBuffer(ed: *Editor, b: *Buffer) !void {
-    if (ed.side_window) |f| if (f.buffer == b or (f == ed.window and ed.buffer == b)) side_float.close(ed);
+    if (ed.side.window) |f| if (f.buffer == b or (f == ed.window and ed.buffer == b)) side_float.close(ed);
     if (b.modified) {
         ed.setMessage(.err, "\"{s}\" has unsaved changes: SPC s to save it first", .{b.displayName()});
         return;
@@ -2227,17 +1266,17 @@ pub fn killBuffer(ed: *Editor, b: *Buffer) !void {
 
 pub fn openPicker(ed: *Editor, kind: Picker.Kind, query: []const u8) !void {
     // From visual mode (`SPC` on a selection): a menu row acts on it.
-    ed.picker_visual = if (ed.mode == .visual) .{ .line = ed.visual_line, .window = ed.window, .buffer = ed.buffer, .cursor = ed.view.cursor, .anchor = ed.view.anchor } else null;
+    ed.picker_visual = if (ed.mode == .visual) .{ .line = ed.visual.line, .window = ed.window, .buffer = ed.buffer, .cursor = ed.view.cursor, .anchor = ed.view.anchor } else null;
     picker_query.closePicker(ed);
     // The bottom panels are where a picker goes: it takes their place.
     claude_chat.hide(ed);
     pads.hide(ed);
     ed.picker_root = ed.next_picker_root orelse project_ops.projectRoot(ed);
     ed.next_picker_root = null;
-    if (kind == .themes) ed.theme_before = ed.theme_index;
+    if (kind == .themes) ed.theme.before = ed.theme.index;
     ed.picker = try Picker.create(ed, kind, query);
     // The theme picker starts on the theme in use (moving previews).
-    if (kind == .themes) ed.picker.?.want_id = @intCast(ed.theme_index);
+    if (kind == .themes) ed.picker.?.want_id = @intCast(ed.theme.index);
     ed.mode = if (@import("picker/sources.zig").startsNormal(ed, kind)) .picker_normal else .picker;
 }
 
@@ -2253,6 +1292,12 @@ pub fn setMessage(ed: *Editor, kind: Message.Kind, comptime fmt: []const u8, arg
     };
     ed.message.len = s.len;
     ed.remember(kind, s);
+}
+
+/// Something the user asked for didn't happen: "could not {what}: {error}".
+/// For actions whose caller can't return the error to the key loop.
+pub fn failed(ed: *Editor, what: []const u8, err: anyerror) void {
+    ed.setMessage(.err, "could not {s}: {s}", .{ what, @errorName(err) });
 }
 
 pub fn clearMessage(ed: *Editor) void {

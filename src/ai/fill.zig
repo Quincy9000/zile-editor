@@ -351,7 +351,7 @@ pub fn http(a: Allocator, io: Io, call: Call) anyerror!Response {
         .extra_headers = headers,
         .response_writer = &reply.writer,
     });
-    return .{ .status = @intFromEnum(res.status), .body = try reply.toOwnedSlice() };
+    return .{ .status = @backingInt(res.status), .body = try reply.toOwnedSlice() };
 }
 
 // ---------------------------------------------------------------------

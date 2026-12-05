@@ -138,9 +138,9 @@ pub fn forShebang(first_line: []const u8) ?*Language {
     const end = std.mem.indexOfAny(u8, prog, "0123456789.") orelse prog.len;
     const name = prog[0..end];
     const lang: []const u8 = for ([_][2][]const u8{
-        .{ "bash", "bash" }, .{ "sh", "bash" },     .{ "zsh", "bash" },         .{ "dash", "bash" },
-        .{ "ksh", "bash" },  .{ "python", "python" }, .{ "node", "javascript" }, .{ "deno", "typescript" },
-        .{ "bun", "typescript" }, .{ "lua", "lua" }, .{ "luajit", "lua" },
+        .{ "bash", "bash" },      .{ "sh", "bash" },       .{ "zsh", "bash" },        .{ "dash", "bash" },
+        .{ "ksh", "bash" },       .{ "python", "python" }, .{ "node", "javascript" }, .{ "deno", "typescript" },
+        .{ "bun", "typescript" }, .{ "lua", "lua" },       .{ "luajit", "lua" },
     }) |m| {
         if (std.mem.eql(u8, m[0], name)) break m[1];
     } else return null;

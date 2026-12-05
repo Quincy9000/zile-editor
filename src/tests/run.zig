@@ -30,7 +30,7 @@ test "run on save: c in SPC r asks for it, a save runs it, empty turns it off" {
 
     var ed = try testEditor("");
     defer ed.deinit();
-    ed.run_memory_path = try std.fs.path.join(gpa, &.{ dir, "run-commands" });
+    ed.runner.memory_path = try std.fs.path.join(gpa, &.{ dir, "run-commands" });
     try ed.openFile(file);
 
     try ed.feed("<cmd:run_runner>");
@@ -86,7 +86,7 @@ test "run: SPC r c shows output and how it ended; SPC r remembers its command" {
 
     var ed = try testEditor("");
     defer ed.deinit();
-    ed.run_memory_path = try std.fs.path.join(gpa, &.{ dir, "run-commands" });
+    ed.runner.memory_path = try std.fs.path.join(gpa, &.{ dir, "run-commands" });
 
     try ed.feed("<cmd:run_command>echo hi; exit 4<Esc><CR>");
     try testing.expectEqual(.run, ed.popup.?);
@@ -126,7 +126,7 @@ test "run: SPC r c shows output and how it ended; SPC r remembers its command" {
     try testing.expectEqual(0, ed.picker.?.createRow().?);
     try testing.expectEqualStrings("echo runner", ed.picker.?.itemAt(1).?.text);
     try ed.feed("<C-n><CR>"); // down to the old command: run that
-    try testing.expectEqualStrings("echo runner", ed.run_command.?);
+    try testing.expectEqualStrings("echo runner", ed.runner.command.?);
     waitForRun(&ed);
     // It is the newest now; x forgets one.
     try ed.feed("q<cmd:run_runner>"); // on the list (normal mode) when it has commands
@@ -137,7 +137,7 @@ test "run: SPC r c shows output and how it ended; SPC r remembers its command" {
     settlePicker(&ed);
     try testing.expectEqual(1, ed.picker.?.rowCount());
     try ed.feed("<CR>"); // Enter on the list: the last command again
-    try testing.expectEqualStrings("echo runner", ed.run_command.?);
+    try testing.expectEqualStrings("echo runner", ed.runner.command.?);
     waitForRun(&ed);
     try ed.feed("r"); // `r` in a finished run: once more
     waitForRun(&ed);
@@ -150,7 +150,7 @@ test "run: SPC r c shows output and how it ended; SPC r remembers its command" {
     try ed.feed("<Space>rr");
     try testing.expectEqual(null, ed.picker);
     try testing.expect(ed.run.? != before); // a new run
-    try testing.expectEqualStrings("echo runner", ed.run_command.?);
+    try testing.expectEqualStrings("echo runner", ed.runner.command.?);
     waitForRun(&ed);
     // SPC r .: the last command, whatever row is selected.
     try ed.feed("q<cmd:run_runner>iecho other<CR>");
@@ -159,7 +159,7 @@ test "run: SPC r c shows output and how it ended; SPC r remembers its command" {
     settlePicker(&ed);
     try ed.feed("j."); // on the older row, still the last command
     try testing.expectEqual(null, ed.picker);
-    try testing.expectEqualStrings("echo other", ed.run_command.?);
+    try testing.expectEqualStrings("echo other", ed.runner.command.?);
     waitForRun(&ed);
 }
 
@@ -171,7 +171,7 @@ test "runner: s / Ctrl-s runs with the shell under the output; Ctrl-\\ swaps the
     const dir = dir_buf[0..try tmp.dir.realPath(testing.io, &dir_buf)];
     var ed = try testEditor("");
     defer ed.deinit();
-    ed.run_memory_path = try std.fs.path.join(gpa, &.{ dir, "run-commands" });
+    ed.runner.memory_path = try std.fs.path.join(gpa, &.{ dir, "run-commands" });
 
     // Typed, then Ctrl-s: the server runs, the shell under it has the keys.
     try ed.feed("<cmd:run_runner>");
@@ -179,7 +179,7 @@ test "runner: s / Ctrl-s runs with the shell under the output; Ctrl-\\ swaps the
     try ed.feed("sleep 30; true<C-s>"); // (`; true`: sleep is a child of the shell)
     try testing.expectEqual(null, ed.picker);
     try testing.expectEqual(.run, ed.popup.?);
-    try testing.expectEqualStrings("sleep 30; true", ed.run_command.?);
+    try testing.expectEqualStrings("sleep 30; true", ed.runner.command.?);
     try testing.expect(run_popup.splitShown(&ed));
     try testing.expectEqual(ed.shell.?, run_popup.keyTerminal(&ed).?);
     // Both are drawn: the run above, the shell's header between them.
@@ -193,7 +193,7 @@ test "runner: s / Ctrl-s runs with the shell under the output; Ctrl-\\ swaps the
         gfx.grid = &grid;
         defer gfx.grid = null;
         var font = @import("../ui/Font.zig").cells();
-        const theme = @import("../ui/Theme.zig").get(ed.theme_index);
+        const theme = @import("../ui/Theme.zig").get(ed.theme.index);
         render.draw(&ed, &font, theme, render.prepare(&ed, &font, 80 * Grid.cell_w, 30 * Grid.cell_h));
         try testing.expect(ed.run.?.rows + ed.shell.?.rows + 1 == ed.term_size.rows);
         var found = false;
@@ -240,8 +240,8 @@ test "runner: s / Ctrl-s runs with the shell under the output; Ctrl-\\ swaps the
     try ed.feed("<cmd:run_runner>");
     settlePicker(&ed);
     try ed.feed("iecho plain<CR>"); // (on the list: i types a new one)
-    try testing.expectEqualStrings("echo plain", ed.run_command.?);
-    try testing.expect(!ed.run_split);
+    try testing.expectEqualStrings("echo plain", ed.runner.command.?);
+    try testing.expect(!ed.runner.split);
 }
 
 test "runner: a run with a terminal that fails closes the terminal; the error keeps the popup, r brings both back" {
@@ -252,7 +252,7 @@ test "runner: a run with a terminal that fails closes the terminal; the error ke
     const dir = dir_buf[0..try tmp.dir.realPath(testing.io, &dir_buf)];
     var ed = try testEditor("");
     defer ed.deinit();
-    ed.run_memory_path = try std.fs.path.join(gpa, &.{ dir, "run-commands" });
+    ed.runner.memory_path = try std.fs.path.join(gpa, &.{ dir, "run-commands" });
 
     try ed.feed("<cmd:run_runner>");
     settlePicker(&ed);
@@ -327,11 +327,11 @@ test "terminal popup: keys go to the shell, Ctrl-\\ hides it and keeps it runnin
 test "run errors: a failing run fills the quickfix picker; j/k preview, Enter goes" {
     var ed = try testEditor("");
     defer ed.deinit();
-    ed.run_memory_path = try testing.allocator.dupe(u8, "/nonexistent/run-commands");
+    ed.runner.memory_path = try testing.allocator.dupe(u8, "/nonexistent/run-commands");
     try ed.feed("<cmd:run_command>printf 'src/main.zig:4:7: error: boom\\nsrc/Editor.zig:2:1: error: two\\nnot/a/file.zig:1:1: error: x\\n'; exit 1<Esc><CR>");
     waitForRun(&ed);
-    try testing.expectEqual(2, ed.run_errors.items.len); // only real files count
-    try testing.expectEqual(2, ed.quickfix.items.len); // and they're the quickfix list
+    try testing.expectEqual(2, ed.runner.errors.items.len); // only real files count
+    try testing.expectEqual(2, ed.quickfix.list.items.len); // and they're the quickfix list
     try testing.expectEqual(.err, ed.message.kind);
     try ed.feed("e"); // from the finished run's popup
     try testing.expectEqual(.quickfix, ed.picker.?.kind);
@@ -376,14 +376,14 @@ test "run errors: a failing run fills the quickfix picker; j/k preview, Enter go
 test "quickfix: Ctrl-q sends a picker's results" {
     var ed = try testEditor("");
     defer ed.deinit();
-    try ed.openFile("src/pairs.zig");
+    try ed.openFile("src/editing/pairs.zig");
     try ed.feed("<cmd:search_buffer>surround");
     ed.picker.?.sync();
     const n = ed.picker.?.snap.len;
     try testing.expect(n > 1);
     try ed.feed("<C-q>");
     try testing.expectEqual(.quickfix, ed.picker.?.kind);
-    try testing.expectEqual(n, ed.quickfix.items.len);
+    try testing.expectEqual(n, ed.quickfix.list.items.len);
     try ed.feed("q");
     try testing.expectEqual(null, ed.picker);
 }
@@ -391,19 +391,19 @@ test "quickfix: Ctrl-q sends a picker's results" {
 test "command editor: multi-line with vim editing; Enter runs, Esc cancels" {
     var ed = try testEditor("main text");
     defer ed.deinit();
-    ed.run_memory_path = try testing.allocator.dupe(u8, "/nonexistent/run-commands");
+    ed.runner.memory_path = try testing.allocator.dupe(u8, "/nonexistent/run-commands");
     const main_buffer = ed.buffer;
 
     try ed.feed("<cmd:run_command>");
-    try testing.expect(ed.cmd_float != null);
+    try testing.expect(ed.cmd.window != null);
     try testing.expectEqual(.insert, ed.mode);
     try ed.feed("echo one<CR>echo two<Esc>");
     try ed.feed("ggA; echo three<Esc>"); // plain vim editing
     try expectText(&ed, "echo one; echo three\necho two");
     try ed.feed("<Space>w"); // leader keys wait until it closes
-    try testing.expect(ed.cmd_float != null);
+    try testing.expect(ed.cmd.window != null);
     try ed.feed("<CR>"); // normal mode: run it
-    try testing.expectEqual(null, ed.cmd_float);
+    try testing.expectEqual(null, ed.cmd.window);
     try testing.expectEqual(main_buffer, ed.buffer);
     try expectText(&ed, "main text");
     waitForRun(&ed);
@@ -412,8 +412,8 @@ test "command editor: multi-line with vim editing; Enter runs, Esc cancels" {
     try testing.expect(std.mem.startsWith(u8, out, "one\nthree\ntwo\n"));
 
     try ed.feed("q<cmd:run_command>echo nope<Esc><Esc>"); // Esc in normal mode cancels
-    try testing.expectEqual(null, ed.cmd_float);
-    try testing.expectEqualStrings("echo one; echo three\necho two", ed.run_command.?);
+    try testing.expectEqual(null, ed.cmd.window);
+    try testing.expectEqualStrings("echo one; echo three\necho two", ed.runner.command.?);
 }
 
 test "terminal window: Esc Esc is normal mode, SPC commands work, i types again" {
@@ -488,13 +488,13 @@ test "terminal window: Esc Esc is normal mode, SPC commands work, i types again"
 test "quickfix: without a run it is the project's live errors; a run's list takes over until cleared" {
     var ed = try testEditor("");
     defer ed.deinit();
-    try ed.openFile("src/pairs.zig");
+    try ed.openFile("src/editing/pairs.zig");
     var live = [_]QuickfixItem{
         .{ .path = @constCast("src/main.zig"), .line = 4, .col = 0, .text = @constCast("elsewhere") },
-        .{ .path = @constCast("src/pairs.zig"), .line = 10, .col = 2, .text = @constCast("first here") },
-        .{ .path = @constCast("src/pairs.zig"), .line = 30, .col = 0, .text = @constCast("second here") },
+        .{ .path = @constCast("src/editing/pairs.zig"), .line = 10, .col = 2, .text = @constCast("first here") },
+        .{ .path = @constCast("src/editing/pairs.zig"), .line = 30, .col = 0, .text = @constCast("second here") },
     };
-    ed.live_errors_override = &live;
+    ed.quickfix.live_override = &live;
     // ]q: by the cursor, this file first, then the others.
     try ed.feed("]q");
     try testing.expectEqual(10, ed.cursorLine());
@@ -506,35 +506,35 @@ test "quickfix: without a run it is the project's live errors; a run's list take
     try testing.expect(std.mem.endsWith(u8, ed.buffer.path.?, "src/main.zig"));
     try testing.expectEqual(4, ed.cursorLine());
     // The list is live: a fixed error is gone the next time.
-    ed.live_errors_override = live[1..];
+    ed.quickfix.live_override = live[1..];
     try ed.feed("<cmd:quickfix_list>");
     settlePicker(&ed);
     try testing.expectEqual(2, ed.picker.?.rowCount());
-    try testing.expectEqualStrings("src/pairs.zig:11", ed.picker.?.itemAt(0).?.detail);
+    try testing.expectEqualStrings("src/editing/pairs.zig:11", ed.picker.?.itemAt(0).?.detail);
     try ed.feed("q");
     // A list of your own stays, whatever the errors are, until x in the quickfix picker.
     try quickfix_list.newQuickfix(&ed, "mine");
     try quickfix_list.addQuickfix(&ed, "src/main.zig", 1, 0, "picked");
     try ed.feed("]q");
     try testing.expectEqual(1, ed.cursorLine());
-    try testing.expectEqual(1, ed.quickfix.items.len);
+    try testing.expectEqual(1, ed.quickfix.list.items.len);
     try ed.feed("<cmd:quickfix_list>x]q");
-    try testing.expect(std.mem.endsWith(u8, ed.buffer.path.?, "src/pairs.zig"));
+    try testing.expect(std.mem.endsWith(u8, ed.buffer.path.?, "src/editing/pairs.zig"));
     try testing.expectEqual(10, ed.cursorLine());
 }
 
 test "SPC ; runs a one-off shell command in the vim command editor, leaving the runner alone" {
     var ed = try testEditor("");
     defer ed.deinit();
-    ed.run_memory_path = try testing.allocator.dupe(u8, "/nonexistent/run-commands");
+    ed.runner.memory_path = try testing.allocator.dupe(u8, "/nonexistent/run-commands");
     try ed.feed("<Space>;");
-    try testing.expect(ed.cmd_float != null); // the command editor, empty, typing
+    try testing.expect(ed.cmd.window != null); // the command editor, empty, typing
     try testing.expectEqual(Mode.insert, ed.mode);
     try expectText(&ed, "");
     try ed.feed("echo oncx<BS>e<Esc><CR>"); // vim's keys; Enter in normal mode runs it
-    try testing.expectEqual(null, ed.cmd_float);
+    try testing.expectEqual(null, ed.cmd.window);
     waitForRun(&ed);
-    try testing.expectEqualStrings("echo once", ed.run_command.?);
+    try testing.expectEqualStrings("echo once", ed.runner.command.?);
     try ed.feed("q");
     // Not one of the runner's commands: its list is still empty.
     try ed.feed("<cmd:run_runner>");
@@ -556,7 +556,7 @@ test "commands run in the folder of the code you are in" {
         try cwd.createDirPath(io, p);
     }
     const files = [_][2][]const u8{
-        .{ "repo/app/Makefile", "" },     .{ "repo/app/src/main.c", "int x;\n" },
+        .{ "repo/app/Makefile", "" },      .{ "repo/app/src/main.c", "int x;\n" },
         .{ "repo/docs/notes.txt", "n\n" }, .{ "loose/x.txt", "x\n" },
     };
     for (files) |f| {
@@ -572,7 +572,7 @@ test "commands run in the folder of the code you are in" {
 
     var ed = try testEditor("");
     defer ed.deinit();
-    ed.run_memory_path = try gpa.dupe(u8, "/nonexistent/run-commands");
+    ed.runner.memory_path = try gpa.dupe(u8, "/nonexistent/run-commands");
     // Inside the app: its Makefile's folder, not the repository's root.
     const main_c = try at(gpa, base, "repo/app/src/main.c");
     defer gpa.free(main_c);
@@ -603,8 +603,8 @@ test "commands run in the folder of the code you are in" {
     // Its runner history is its own too, not the project's from before.
     const memory = try at(gpa, base, "run-commands");
     defer gpa.free(memory);
-    gpa.free(ed.run_memory_path.?);
-    ed.run_memory_path = try gpa.dupe(u8, memory);
+    gpa.free(ed.runner.memory_path.?);
+    ed.runner.memory_path = try gpa.dupe(u8, memory);
     try ed.openFile(main_c);
     try ed.feed("<cmd:run_runner>make app<CR>");
     waitForRun(&ed);
@@ -626,7 +626,7 @@ test "commands run in the folder of the code you are in" {
     const out = try ed.run.?.screenText(gpa);
     defer gpa.free(out);
     try testing.expect(std.mem.startsWith(u8, out, want_loose));
-    try testing.expectEqualStrings(want_loose, ed.run_root);
+    try testing.expectEqualStrings(want_loose, ed.runner.root);
     try ed.feed("q");
 }
 
@@ -640,7 +640,7 @@ test "runner: e / Ctrl-e edits the command in the vim command editor (the one se
 
     var ed = try testEditor("");
     defer ed.deinit();
-    ed.run_memory_path = try std.fs.path.join(gpa, &.{ dir, "run-commands" });
+    ed.runner.memory_path = try std.fs.path.join(gpa, &.{ dir, "run-commands" });
     try ed.feed("<cmd:run_runner>echo hello<CR>");
     waitForRun(&ed);
     try ed.feed("q<cmd:run_runner>");
@@ -648,12 +648,12 @@ test "runner: e / Ctrl-e edits the command in the vim command editor (the one se
     try testing.expectEqualStrings("echo hello", ed.picker.?.itemAt(0).?.text);
     try ed.feed("e"); // from the list: in the vim editor, normal mode
     try testing.expectEqual(null, ed.picker);
-    try testing.expect(ed.cmd_float != null);
+    try testing.expect(ed.cmd.window != null);
     try testing.expectEqual(Mode.normal, ed.mode);
     try expectText(&ed, "echo hello");
     try ed.feed("A world<Esc><CR>"); // appended; Enter runs it
     waitForRun(&ed);
-    try testing.expectEqualStrings("echo hello world", ed.run_command.?);
+    try testing.expectEqualStrings("echo hello world", ed.runner.command.?);
     // Remembered: newest first now.
     try ed.feed("q<cmd:run_runner>");
     settlePicker(&ed);
@@ -663,15 +663,15 @@ test "runner: e / Ctrl-e edits the command in the vim command editor (the one se
     try expectText(&ed, "echo ty");
     try ed.feed("Aped<Esc><CR>");
     waitForRun(&ed);
-    try testing.expectEqualStrings("echo typed", ed.run_command.?);
+    try testing.expectEqualStrings("echo typed", ed.runner.command.?);
 }
 
 test "the command editor: vim keys change the command; Enter runs it" {
     var ed = try testEditor("");
     defer ed.deinit();
-    ed.run_memory_path = try testing.allocator.dupe(u8, "/nonexistent/run-commands");
+    ed.runner.memory_path = try testing.allocator.dupe(u8, "/nonexistent/run-commands");
     try run_popup.editCommand(&ed, "echo one two", .runner, null);
     try ed.feed("$ciwthree<Esc><CR>");
     waitForRun(&ed);
-    try testing.expectEqualStrings("echo one three", ed.run_command.?);
+    try testing.expectEqualStrings("echo one three", ed.runner.command.?);
 }

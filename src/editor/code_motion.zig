@@ -6,7 +6,7 @@ const keys = @import("../input/keys.zig");
 const KeyEvent = keys.KeyEvent;
 const km = @import("../input/keymap.zig");
 const syntax_objects = @import("../syntax/objects.zig");
-const operators = @import("../operators.zig");
+const operators = @import("../editing/operators.zig");
 const Syntax = @import("../syntax/Syntax.zig");
 const textobjects = @import("../core/textobjects.zig");
 const row_model = @import("row_model.zig");
@@ -33,7 +33,7 @@ pub fn structureSyntax(ed: *Editor) ?*Syntax {
 /// Selects `r` charwise, entering visual mode if needed.
 pub fn selectNode(ed: *Editor, r: textobjects.Range) void {
     if (ed.mode != .visual) ed.enterVisual(false);
-    ed.visual_line = false;
+    ed.visual.line = false;
     selectRange(ed, r);
     row_model.revealLine(ed, ed.text().lineOf(ed.view.cursor));
 }
@@ -209,7 +209,7 @@ pub fn contextLines(ed: *Editor, out: []usize) []usize {
 
 pub fn exitVisual(ed: *Editor) void {
     ed.mode = .normal;
-    ed.visual_block = false;
+    ed.visual.block = false;
     if (ed.ghost) |*g| g.anchor = null;
     ed.placeCursor(ed.view.cursor);
 }
@@ -227,7 +227,7 @@ pub fn selectionShown(ed: *const Editor) bool {
 /// open and selected again when it closes (`run_popup.closeCommandEditor`).
 pub fn holdVisual(ed: *Editor) void {
     if (ed.mode != .visual) return;
-    ed.held_visual = .{ .window = ed.window, .line = ed.visual_line };
+    ed.held_visual = .{ .window = ed.window, .line = ed.visual.line };
     ed.mode = .normal;
 }
 
@@ -238,7 +238,7 @@ pub fn visualRange(ed: *Editor) operators.Range {
 /// The visual selection between anchor `a` and cursor `c`.
 pub fn selectionRange(ed: *Editor, a: usize, c: usize) operators.Range {
     const t = ed.text();
-    if (ed.visual_line) return operators.linesRange(t, t.lineOf(@min(a, c)), t.lineOf(@max(a, c)));
+    if (ed.visual.line) return operators.linesRange(t, t.lineOf(@min(a, c)), t.lineOf(@max(a, c)));
     const last = @max(a, c);
     return .{ .start = @min(a, c), .end = if (last < t.len()) motions.nextChar(t, last) else last };
 }
@@ -246,49 +246,49 @@ pub fn selectionRange(ed: *Editor, a: usize, c: usize) operators.Range {
 /// Selects `r` in visual mode (text objects in visual mode).
 pub fn selectRange(ed: *Editor, r: operators.Range) void {
     const t = ed.text();
-    if (r.linewise) ed.visual_line = true;
+    if (r.linewise) ed.visual.line = true;
     ed.view.anchor = r.start;
     ed.view.cursor = if (r.end > r.start) motions.prevChar(t, r.end) else r.start;
 }
 
 /// `.`: replays the last change, with `count` replacing its count if given.
 pub fn repeatLastChange(ed: *Editor, count: usize, has_count: bool) !void {
-    if (ed.last_change.items.len == 0) return;
+    if (ed.dot.last.items.len == 0) return;
     var keys_buf: std.ArrayList(KeyEvent) = .empty;
     defer keys_buf.deinit(ed.gpa);
-    const n = if (has_count) count else ed.last_change_count;
+    const n = if (has_count) count else ed.dot.last_count;
     if (n > 0) {
         var digits: [20]u8 = undefined;
         for (std.fmt.bufPrint(&digits, "{d}", .{n}) catch unreachable) |d| try keys_buf.append(ed.gpa, KeyEvent.char(d));
     }
-    try keys_buf.appendSlice(ed.gpa, ed.last_change.items);
+    try keys_buf.appendSlice(ed.gpa, ed.dot.last.items);
     try ed.queue.insertSlice(ed.gpa, 0, keys_buf.items);
 }
 
 pub fn startMacro(ed: *Editor, register: u21) void {
     const r = std.ascii.toLower(std.math.cast(u8, register) orelse return);
     if (r < 'a' or r > 'z') return ed.setMessage(.err, "macros record into a-z", .{});
-    ed.macro_register = r;
-    ed.macro_keys.clearRetainingCapacity();
+    ed.macro.register = r;
+    ed.macro.keys.clearRetainingCapacity();
 }
 
 pub fn stopMacro(ed: *Editor) !void {
-    const r = ed.macro_register orelse return;
-    ed.macro_register = null;
+    const r = ed.macro.register orelse return;
+    ed.macro.register = null;
     // Drop the `Q` that stopped the recording.
-    const recorded = ed.macro_keys.items[0..ed.macro_keys.items.len -| 1];
+    const recorded = ed.macro.keys.items[0..ed.macro.keys.items.len -| 1];
     var out: std.Io.Writer.Allocating = .init(ed.gpa);
     defer out.deinit();
     for (recorded) |k| try k.format(&out.writer);
     try ed.registers.setNamed(r, out.written());
-    ed.last_macro = r;
+    ed.macro.last = r;
     ed.setMessage(.info, "recorded @{c}", .{r});
 }
 
 pub fn playMacro(ed: *Editor, register: u21, count: usize) !void {
-    const r: u8 = if (register == '@') ed.last_macro orelse return else std.math.cast(u8, register) orelse return;
+    const r: u8 = if (register == '@') ed.macro.last orelse return else std.math.cast(u8, register) orelse return;
     const v = ed.registers.get(r) orelse return ed.setMessage(.err, "register {c} is empty", .{r});
-    ed.last_macro = r;
+    ed.macro.last = r;
     try ed.queueNotation(v.text, count);
 }
 

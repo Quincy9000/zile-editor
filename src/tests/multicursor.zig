@@ -76,7 +76,7 @@ test "multicursor: qp places cursors that stay put while you move; the first edi
     defer ed.deinit();
     ed.view.rows = 10;
     try ed.feed("wqp"); // on `one`
-    try testing.expect(ed.cursors_placing);
+    try testing.expect(ed.multi.placing);
     try testing.expectEqual(1, ed.cursors.items.len);
     const first = ed.cursors.items[0].pos;
     // Moving is yours alone: the placed cursor stays.
@@ -88,7 +88,7 @@ test "multicursor: qp places cursors that stay put while you move; the first edi
     try testing.expectEqual(first, ed.cursors.items[0].pos);
     // The first edit is for all of them, and for where you are (delta).
     try ed.feed("i> <Esc>");
-    try testing.expect(!ed.cursors_placing);
+    try testing.expect(!ed.multi.placing);
     try expectText(&ed, "alpha > one\nbeta two\ngamma > three\n> delta four");
     // From here on they move together, as cursors do.
     try ed.feed("wcwX<Esc>");
@@ -104,7 +104,7 @@ test "multicursor: qp places cursors that stay put while you move; the first edi
     try testing.expectEqual(3, again.cursors.items.len);
     try again.feed("qu");
     try testing.expectEqual(2, again.cursors.items.len);
-    try testing.expect(again.cursors_placing);
+    try testing.expect(again.multi.placing);
     try again.feed("$x"); // an edit that isn't insert mode: all of them too
     try expectText(&again, "  c "); // a, b and (where you were) d
 }

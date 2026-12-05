@@ -27,23 +27,44 @@ tree-sitter, and an embedded terminal (libghostty-vt).
 
 ```
 src/
-  main.zig            window, main loop: drain input -> update -> draw
-  Editor.zig          all editor state; handleKey; editing primitives
-  tests/             the editor's tests by topic (`support.zig`: shared helpers)
-  editor/            what the editor does, a file per feature: free functions on
-                      `*Editor` (`prompts.startSearch(ed, ...)`), state stays in Editor.zig
-  commands.zig        command registry (comptime-generated families)
-  core/
-    Text.zig          text storage (array + line index now; rope later)
-    Buffer.zig        Text + file association; atomic save; eol/CRLF handling
-    motions.zig       pure (text, pos) -> pos motions
-  input/
-    keys.zig          KeyEvent, vim notation parse/format
-    keymap.zig        mode -> key sequence -> command
-    glfw.zig          ordered key/char stream from chained GLFW callbacks
-  ui/
-    Font.zig  Theme.zig  render.zig
-planned: picker/  syntax/  lsp/  terminal/  ui/layout.zig (split tree)
+  main.zig            the window (raylib): args, setup, the frame loop
+  tui/                the terminal front end (`zile -t`): Tui.zig, the cell grid, input
+  Editor.zig          the editor's state, its cursor, scrolling, buffers and
+                      editing primitives; the rest of it is in editor/
+  editor/             what the editor does, a file per feature: free functions on
+                      `*Editor` (`prompts.startSearch(ed, ...)`)
+    key_dispatch.zig  where a key goes (panels, the keymap, counts, `.`,
+                      macros, insert text); `ed.handleKey` is it
+    groups.zig        Editor's state that belongs to one feature, as named
+                      sub-structs (`ed.runner`, `ed.quickfix`, `ed.multi`, ...)
+    Options.zig       the settings config.zon sets (`ed.options`)
+  commands.zig        the command registry; commands/ holds the families by topic
+  tests.zig, tests/   the tests by topic (`tests/support.zig`: shared helpers)
+  version.zig         the version, from build.zig.zon
+  core/               text and its model: Text, Buffer, History, motions,
+                      text objects, search, folds, Windows (the split tree)
+  editing/            edits beyond the core: operators, registers, pairs,
+                      surround, tags, emmet, snippets, formatters, replace,
+                      the colour picker
+  input/              keys, the keymap, GLFW's key stream, line inputs
+  ui/                 drawing: render.zig (frame) + render/ (by part),
+                      picker_view.zig and the other docked panels
+                      (replace_view, grid_view, chat_view), Font, Theme,
+                      hit areas, pointer.zig (clicks shared by both front ends)
+  picker/             the picker: engine, fuzzy scoring, sources/ (one per picker)
+  syntax/             tree-sitter: languages, highlighting, code objects
+  lsp/                language servers: client, requests (Lsp.zig), answers
+                      (responses.zig), completion; ZigCheck (zig ast-check/build)
+  git/                git: status, diff, blame, patches, jobs
+  terminal/           the terminal (libghostty-vt): PTY, run errors, run memory
+  debug/              gdb over DAP (Debugger.zig), from a run command to a
+                      program (plan.zig), the editor's side (debugging.zig),
+                      gdb_setup.py (Zig printers)
+  sql/                running SQL and the result grid
+  state/              what is kept between runs: sessions, visits, stored data
+  config/             config.zon, TOML, grammars to build
+  ai/                 Claude Code (Chat, chat_sessions: the conversations of
+                      before), AI completion (Ghost, fill)
 ```
 
 ## Keybindings: the leader is a picker
@@ -58,7 +79,7 @@ which-key popup. There is no which-key anywhere: vim prefixes (`g`, `z`, `[`,
 every binding, the menus' rows included. In visual mode `SPC` keeps the
 selection for the row that runs (`SPC l a` code actions on it, `SPC f f`
 files with it as the query). No ex command line. Bindings are tables in
-`input/keymap.zig`; menus are `Menu(...)` sources in `picker/sources.zig`.
+`input/keymap.zig`; menus are `Menu(...)` sources in `picker/sources/menus.zig`.
 
 ### Leader layout: pickers are the menus
 
@@ -124,8 +145,8 @@ The table below is the history of what was built, with its keys in this layout.
 | `zile <path>` | a file (trailing `/` and `..` resolved); a folder opens the explorer there; a file that can't be opened leaves a message instead of not starting | done |
 | `SPC p p`, `SPC f f` | switch project (projects opened before, most recent first; picking one finds a file in it); find file in project | done |
 | `SPC r w` | the current window becomes your shell (its file stays underneath); `exit` or `SPC q q` ends the shell and shows the file again. Terminal windows (this and the Claude panel) are modal: Esc Esc (two within ~1/3 s; the first still reaches the program) is normal mode, where `SPC` commands work, `j`/`k` and `Ctrl-d`/`Ctrl-u` scroll and other keys do nothing; `i`/`a`/`Enter` type into the program again, `Esc` / `Ctrl-w` / `Ctrl-\` go back to the code window; `Ctrl-\` does that while typing too | done |
-| `SPC a a` | Claude Code, drawn by zile: the conversation is a list in a panel docked along the bottom, where the pickers and the SQL results go. A row for each thing: what you said (`›`), each thing Claude says (growing as it is written), each tool it uses (`·`, with what it gave back), each thing it asks (`?`, marked `✓` / `✗` once answered). Beside the list, the whole of the selected row, wrapped (an edit as a diff). Shown, it leaves the keyboard with the code and follows the last row; `SPC a a` goes into it: `j` / `k` (`gg`, `G`) rows, `Ctrl-d` / `Ctrl-u` (`J` / `K`) the text, `Tab` goes into the selected row's text where it shows (a read-only copy in a window over that side, `editor/side_float.zig`: all of vim's keys, to copy part of it; `Tab` / `Esc` comes back to the rows), `y` copies the whole row, `o` opens it in a read-only buffer in the code window, `i` / `a` the box, `Enter` answers what Claude asks (else `o`), `Ctrl-c` stops it, `Esc` / `q` / `SPC a a` hides it, `Ctrl-w` goes back to the code with the panel staying (`Esc` in normal mode there hides it too), a picker takes the panel's place (`SPC` hides it and opens the menu; the picker to answer Claude puts it back afterwards). Its title says what Claude is doing (`working…`, `asks`, what it has cost). The box (`SPC a i`) opens under it. `Editor.chat_panel` and its keys are in `editor/claude_chat.zig`, the drawing in `ui/picker_view.zig` (`drawChat`); the `claude` CLI runs without its own interface (`-p`, stream-json both ways, `ai/Chat.zig`), started by the first message and resumed if it stops. The first time it is wanted in a session it carries on with the project's latest conversation, if there is one (the message line says which; `SPC a c` starts a new one, `SPC a r` picks another) | done |
-| `SPC n` (also a row of `SPC t`) | the scratch pads: markdown files of your own (`scratch.md` in zile's data folder, the first; the `.md` files of `scratch/` beside it), in a panel like Claude's: their names on the left, the selected one's text on the right. `j` / `k` pads, `Tab` / `Enter` / `i` into the text (the file itself in a window over that side; saved on the way back with `Tab` / `Esc`), `n` a new pad (asks its name), `x` `x` deletes one, `y` copies it, `o` opens it in a code window, `Esc` / `q` hides. One bottom panel shows at a time (`editor/pads.zig`; both are drawn by `drawPanes` in `ui/picker_view.zig`) | done |
+| `SPC a a` | Claude Code, drawn by zile: the conversation is a list in a panel docked along the bottom, where the pickers and the SQL results go. A row for each thing: what you said (`›`), each thing Claude says (growing as it is written), each tool it uses (`·`, with what it gave back), each thing it asks (`?`, marked `✓` / `✗` once answered). Beside the list, the whole of the selected row, wrapped (an edit as a diff). Shown, it leaves the keyboard with the code and follows the last row; `SPC a a` goes into it: `j` / `k` (`gg`, `G`) rows, `Ctrl-d` / `Ctrl-u` (`J` / `K`) the text, `Tab` goes into the selected row's text where it shows (a read-only copy in a window over that side, `editor/side_float.zig`: all of vim's keys, to copy part of it; `Tab` / `Esc` comes back to the rows), `y` copies the whole row, `o` opens it in a read-only buffer in the code window, `i` / `a` the box, `Enter` answers what Claude asks (else `o`), `Ctrl-c` stops it, `Esc` / `q` / `SPC a a` hides it, `Ctrl-w` goes back to the code with the panel staying (`Esc` in normal mode there hides it too), a picker takes the panel's place (`SPC` hides it and opens the menu; the picker to answer Claude puts it back afterwards). Its title says what Claude is doing (`working…`, `asks`, what it has cost). The box (`SPC a i`) opens under it. `Editor.chat_panel` and its keys are in `editor/claude_chat.zig`, the drawing in `ui/chat_view.zig` (`drawChat`); the `claude` CLI runs without its own interface (`-p`, stream-json both ways, `ai/Chat.zig`), started by the first message and resumed if it stops. The first time it is wanted in a session it carries on with the project's latest conversation, if there is one (the message line says which; `SPC a c` starts a new one, `SPC a r` picks another) | done |
+| `SPC n` (also a row of `SPC t`) | the scratch pads: markdown files of your own (`scratch.md` in zile's data folder, the first; the `.md` files of `scratch/` beside it), in a panel like Claude's: their names on the left, the selected one's text on the right. `j` / `k` pads, `Tab` / `Enter` / `i` into the text (the file itself in a window over that side; saved on the way back with `Tab` / `Esc`), `n` a new pad (asks its name), `x` `x` deletes one, `y` copies it, `o` opens it in a code window, `Esc` / `q` hides. One bottom panel shows at a time (`editor/pads.zig`; both are drawn by `drawPanes` in `ui/chat_view.zig`) | done |
 | done | when Claude's turn ends a notification says so, with the start of what it said (or what went wrong) | done |
 | `SPC a y` / `SPC a n` | Claude waits for an answer (a tool wants permission, or it has a question of its own): a notification stays up saying so, and `SPC a y` opens the picker to answer in: allow, allow and don't ask again (what the CLI suggests), refuse; or the options of its question, one question after another. The preview says what is asked (the command, the edit). `SPC a n` refuses at once | done |
 | `SPC a /`, `SPC a m`, `SPC a p` | Claude's slash commands, the model that answers, the permission mode, each a picker (`/`, `m`, `p` in the panel; a `/` typed first in the box is the commands picker too). The commands and models are the CLI's own lists (its answer to `initialize`, asked when it starts, which is when the panel is first shown; nothing is said to Claude by that); a command taken starts the box (`/review `) to go on typing. The model and mode change at once (`set_model`, `set_permission_mode`) and show in the panel's title; chosen while no CLI runs, it starts with them. The modes (ask first, accept edits, plan) are not listed by the CLI: they are named in `ai/Chat.zig` | done |
@@ -168,7 +189,7 @@ The table below is the history of what was built, with its keys in this layout.
 | `/` `?` `n` `N` `*` `#` | in-buffer search (incremental, highlighted) | done |
 | `t` | **snipe** (ours, "teleport"): type text, jumps as soon as one match is left on screen; while typing the cursor shows the match nearest to it (above or below), `RET` takes that one, then `n`/`N`; each match on screen also shows a key just after it (`g` `h` for the nearest two, out along the home row to `a` `;`, then the other rows; never a key that could be the next letter of the text) and that key jumps there; in visual mode too. After an operator `t` is still vim's till, and `s` is the snipe motion (`gUs…`) | done |
 | `SPC /`, `SPC f g` | live fuzzy grep over every project line | done |
-| `SPC c`, `<C-r>` in `SPC /` | find and replace across the project (grug-far, simpler): a form with two fields, **Find** and **Replace** (`Tab` goes between them; `Enter` in Find goes on to Replace). `SPC c` starts empty, or with a selection within one line; `<C-r>` in the grep picker starts with its query. rg searches again as either field is typed and writes the replacements itself (`rg --json --replace`), so every line with matches shows as it is (red) and as it will be (green), grouped by file. Plain text by default (smart case; a `$` is a `$`); `<C-r>` switches regex on (rg's: groups are `$1`, also right before a letter; a line under the list says what a regex can say, and what rg objects to while one is half typed), `<C-b>` whole words only; both stay as set until zile closes. `↑`/`↓` move, `<C-x>` skips a line, `<C-f>` a file, `Enter` in Replace replaces (each file one undo step; autosave writes them; a match whose text changed since the search is left alone), `Esc` closes (back to the grep picker if it came from there) (`Replace.zig`, `editor/replacing.zig`) | done |
+| `SPC c`, `<C-r>` in `SPC /` | find and replace across the project (grug-far, simpler): a form with two fields, **Find** and **Replace** (`Tab` goes between them; `Enter` in Find goes on to Replace). `SPC c` starts empty, or with a selection within one line; `<C-r>` in the grep picker starts with its query. rg searches again as either field is typed and writes the replacements itself (`rg --json --replace`), so every line with matches shows as it is (red) and as it will be (green), grouped by file. Plain text by default (smart case; a `$` is a `$`); `<C-r>` switches regex on (rg's: groups are `$1`, also right before a letter; a line under the list says what a regex can say, and what rg objects to while one is half typed), `<C-b>` whole words only; both stay as set until zile closes. `↑`/`↓` move, `<C-x>` skips a line, `<C-f>` a file, `Enter` in Replace replaces (each file one undo step; autosave writes them; a match whose text changed since the search is left alone), `Esc` closes (back to the grep picker if it came from there) (`editing/Replace.zig`, `editor/replacing.zig`) | done |
 | `gd` / `SPC l d`, `SPC l u` | definition, references (zls). `r` is vim's replace-character again and `gr` is replace-with-register | done |
 | `K` / `SPC l k` | hover docs (zls) | done |
 | `SPC f x` | diagnostics picker (zls) | done |
@@ -212,7 +233,8 @@ code actions, buffers, jumplist, registers, terminals.
   match positions), `Items.zig` (lock-free append-only store: one producer,
   many readers), `Engine.zig` (worker thread per open picker: runs the
   producer, matches, publishes snapshots, wakes the UI), `sources.zig`
-  (comptime-dispatched source structs), `Picker.zig` (query, selection,
+  (comptime dispatch over the source structs, which live in `sources/` by
+  family: files, browse, search, code, git, run, history, menus...), `Picker.zig` (query, selection,
   preview), `ui/picker_view.zig`. Picker keys are commands in the `.picker`
   keymap mode; unbound keys type into the query.
 - **Delivery.** Sources are *static* (commands, buffers: filled on the main
@@ -289,7 +311,7 @@ macros. Modern parts:
   keeps the menu's prefix typed so the next key is looked up in it again
   (hydra-like): `SPC w r l l h`. A key the menu doesn't have leaves it and is
   then handled on its own.
-- **Windows (done):** `Windows.zig` is a tree of splits (side by side or
+- **Windows (done):** `core/Windows.zig` is a tree of splits (side by side or
   stacked, with a ratio) whose leaves are windows, each with a buffer and its
   own `View`. The focused window's live state stays in `Editor.buffer`/`view`
   so editing code is unchanged; focusing swaps it in and out. Edits shift the
@@ -359,8 +381,8 @@ have a toggle under `SPC t`.
 
 | keys | what (mini module) | where |
 |---|---|---|
-| `gc{motion}`, `gcc`, visual `gc`, `dgc`, `Ctrl-/` | comment / uncomment lines with the language's prefix, at the block's smallest indent; `gc` after an operator is the comment block (comment) | `core/comment.zig`, `textops.zig` |
-| `gr{motion}` / `grr` | replace with a register, which is kept (operators). `gr` used to be references: those are `SPC l u` | `textops.zig` |
+| `gc{motion}`, `gcc`, visual `gc`, `dgc`, `Ctrl-/` | comment / uncomment lines with the language's prefix, at the block's smallest indent; `gc` after an operator is the comment block (comment) | `core/comment.zig`, `editing/textops.zig` |
+| `gr{motion}` / `grr` | replace with a register, which is kept (operators). `gr` used to be references: those are `SPC l u` | `editing/textops.zig` |
 | `gx{motion}` twice / `gxx` | exchange two texts; the first is highlighted until the second is picked, `<Esc>` cancels | |
 | `gs{motion}` / `gss` | (normal mode; visual `gs` surrounds) sort lines, or within a line its `,` (else `;`, else space) separated parts | |
 | `gm{motion}` / `gmm` | duplicate (lines below, text right after) | |
@@ -375,18 +397,18 @@ have a toggle under `SPC t`.
 | `Alt-f` / `Alt-F` | next / previous function (declarations, methods, named arrows like `const Foo = () =>`; not every callback); a jump | `objects.zig` |
 | `Alt-c` | cycle the name's case (or each name in the selection): snake_case -> camelCase -> PascalCase -> SCREAMING_CASE -> kebab-case; `_lead`/`trail_` underscores kept; `.` repeats | `core/case.zig` |
 | sticky context, `SPC t k` | the first lines of the scopes the top of the window is inside (function, class, `if`, JSX element, object...) pinned over its top rows, highlighted, up to 3, never over the cursor (treesitter-context) | `render.zig` `drawContext` |
-| `y`, `p` / `P`, `gp` / `gP` | a yank leaves the cursor where it is (in visual mode, where `v` was pressed; vim's goes to the start); paste; `p` leaves the cursor on the last pasted line (or character), `P` on the first, so pastes in a row with either stack in order; `gp` / `gP` paste inline (a line yanked whole goes inside `foo()` without its newline or indent) | `operators.zig` |
+| `y`, `p` / `P`, `gp` / `gP` | a yank leaves the cursor where it is (in visual mode, where `v` was pressed; vim's goes to the start); paste; `p` leaves the cursor on the last pasted line (or character), `P` on the first, so pastes in a row with either stack in order; `gp` / `gP` paste inline (a line yanked whole goes inside `foo()` without its newline or indent) | `editing/operators.zig` |
 | `g[` / `g]` + object key | to the first / last character of that object | |
 | `]b ]d ]h ]c ]x ]j ]q` and `[...` | next / previous buffer, diagnostic, git hunk, comment block, conflict marker, jump, quickfix entry (bracketed) | `Editor.jump*` |
 | `f` `t` `F` `T` | reach the next occurrence on any line, ignoring letter case (`fa` finds `A` too); the other targets are highlighted until the next key (jump) | `motions.findAcross` |
-| `SPC f t` | todo comments in the project (rg, else a scan) | `sources.Todos` |
-| `SPC f r` | recent files, by frecency across sessions; the file picker lists a project's most used files first (visits) | `Visits.zig` |
-| `SPC p s` / `SPC p l` | save / restore the project's session: its files, cursors and splits. Saved on quit and when `SPC p p` leaves a project; `SPC p p` into a project with nothing open restores it (sessions) | `Session.zig` |
+| `SPC f t` | todo comments in the project (rg, else a scan) | `sources/search.zig` `Todos` |
+| `SPC f r` | recent files, by frecency across sessions; the file picker lists a project's most used files first (visits) | `state/Visits.zig` |
+| `SPC p s` / `SPC p l` | save / restore the project's session: its files, cursors and splits. Saved on quit and when `SPC p p` leaves a project; `SPC p p` into a project with nothing open restores it (sessions) | `state/Session.zig` |
 | `SPC t t` | colour scheme picker with live preview; remembered (hues / base16) | `ui/Theme.zig` |
 | `SPC f n` | message and notification history; Enter copies | |
-| `SPC f h` | the start screen: recent files and first steps; shown when started without a file (starter) | `sources.Start` |
+| `SPC f h` | the start screen: recent files and first steps; shown when started without a file (starter) | `sources/projects.zig` `Start` |
 | `SPC g l`, `SPC t b` | the commit that last changed this line (popup); inline blame on the cursor line, off by default (git) | `git/Blame.zig` |
-| `SPC l c` | the colour wheel on the colour literal at the cursor (else the next on the line): `h`/`l` hue around it (`H`/`L` big steps), `k`/`j` saturation out / in, `K`/`J` brightness, `a`/`A` opacity for `#rrggbbaa`, counts (`20l`); `Enter` writes it in the form it had (one undo step), `y` copies, `r` resets, `Esc` cancels. The literal in the text shows the colour live. Strips instead of a wheel in a terminal | `ColorPicker.zig` |
+| `SPC l c` | the colour wheel on the colour literal at the cursor (else the next on the line): `h`/`l` hue around it (`H`/`L` big steps), `k`/`j` saturation out / in, `K`/`J` brightness, `a`/`A` opacity for `#rrggbbaa`, counts (`20l`); `Enter` writes it in the form it had (one undo step), `y` copies, `r` resets, `Esc` cancels. The literal in the text shows the colour live. Strips instead of a wheel in a terminal | `editing/ColorPicker.zig` |
 | `SPC l w`, `SPC t x` | trim trailing whitespace; do it on every save (off by default) (trailspace) | |
 | `SPC t h` `w` `i` `s` `I` `m` | toggles: todo / colour highlights, cursor word, indent guide, trailing space, icons, smooth scrolling | |
 
@@ -524,7 +546,7 @@ and text objects (`objects.zig` specs) for new languages.
 | insert `<C-;>` | a `;` at the end of the line, the cursor staying |
 | `gV` | selects the text last changed or yanked |
 | `SPC t s` | the scratch pad: `$XDG_DATA_HOME/zile/scratch.md` in a window at the bottom; again saves and closes it |
-| standalone Zig | a `.zig` file with no `build.zig` above it is checked on open and save in the background: `zig ast-check`, then `build-exe` (if it has `pub fn main`) and `test` (if it has tests) with `-fno-emit-bin`, again with `-lc` when it needs libc; its errors become diagnostics (`ZigCheck.zig`) |
+| standalone Zig | a `.zig` file with no `build.zig` above it is checked on open and save in the background: `zig ast-check`, then `build-exe` (if it has `pub fn main`) and `test` (if it has tests) with `-fno-emit-bin`, again with `-lc` when it needs libc; its errors become diagnostics (`lsp/ZigCheck.zig`) |
 | saving JS/TS | eslint's `source.fixAll.eslint`, then vtsls's organize imports, then prettier, then write; each step waits at most 2 s for its server |
 | JSON | `vscode-json-language-server` with schemas for `package.json`, `tsconfig*.json`, `app.json` (Expo) and `eas.json`; prettier formats JSON (and YAML) |
 | SQL completion | keywords, tables and columns of the database (loaded in the background with psql / sqlite3 when a SQL file is shown, again after a statement that creates, alters or drops); after `name.` only that table's columns, aliases (`from users u`) included; the file's words too |
@@ -579,9 +601,9 @@ carries the generated parser): `.sql` `.psql` `.pgsql`, `--` comments,
 cursor (from the `;` before it to its own; quotes and `--` comments
 skipped), in insert mode too (you stay typing); in visual mode the selected
 lines. The whole file: "Run the whole SQL file" in the command picker
-(`sql.zig`). The runner (`SPC r`) is shell commands only. A statement runs in the
+(`sql/sql.zig`). The runner (`SPC r`) is shell commands only. A statement runs in the
 background (`sql.Results`: `psql -q --csv` / `sqlite3 -csv`, no shell) and
-its rows open in the **SQL results grid** (`ResultGrid.zig`, docked
+its rows open in the **SQL results grid** (`sql/ResultGrid.zig`, docked
 like a picker, over the code): a cell cursor moved with vim's keys (`hjkl`,
 `w` / `b` next / previous cell, on across rows, `0` `$` `gg` `G`, counts,
 Ctrl-d/u), `v` (or Ctrl-v) a block of cells, `V` rows, `y` yanks the cell
@@ -734,10 +756,10 @@ indentation yet indent by two.
 | `>` ending an opening tag | adds the closing tag: `<div|` -> `<div>|</div>`; not for void elements (`<br>`) or `<x />`; `<>` gets `</>` | done |
 | `</` | closes the innermost open element (`</li>`); on a line of its own, at the opening tag's indentation | done |
 | `<CR>` in `<div>|</div>` | content on its own indented line | done |
-| editing a tag name | its partner changes as you type (`ciw`, `x`, insert mode; either tag), one undo step; tags are paired from the tree-sitter tree (`tags.zig`) | done |
-| `<Tab>` after an Emmet abbreviation | `ul>li.item$*3`, `.card`, `a`, `View.box`, `p{text}`, `(dt+dd)*2`, `^`; tab stops in empty contents and attribute values; `className` in JSX, void elements self-close there (`emmet.zig`) | done |
+| editing a tag name | its partner changes as you type (`ciw`, `x`, insert mode; either tag), one undo step; tags are paired from the tree-sitter tree (`editing/tags.zig`) | done |
+| `<Tab>` after an Emmet abbreviation | `ul>li.item$*3`, `.card`, `a`, `View.box`, `p{text}`, `(dt+dd)*2`, `^`; tab stops in empty contents and attribute values; `className` in JSX, void elements self-close there (`editing/emmet.zig`) | done |
 | completion between tags | HTML elements, and in JSX components (as the nvim `jsx_tags` source: the common React Native ones, names on `import` lines, capitalized `function`/`const` definitions): `view` -> `<View></View>` | done |
-| snippets in completion | ported from the nvim config (`snippets.zig`): React Native (`rnc` `us` `ue` `ufe` `uc` `um` `ur` `press` `input` `sty` `flatlist`) in `.jsx`/`.tsx`, `af` `aa` `tc` `fetch` `log` in the JS family, `intf` `type` `props` in TS; an exact trigger goes first, otherwise after the server's items; written in the file's indentation; <Esc> keeps their defaults | done |
+| snippets in completion | ported from the nvim config (`editing/snippets.zig`): React Native (`rnc` `us` `ue` `ufe` `uc` `um` `ur` `press` `input` `sty` `flatlist`) in `.jsx`/`.tsx`, `af` `aa` `tc` `fetch` `log` in the JS family, `intf` `type` `props` in TS; an exact trigger goes first, otherwise after the server's items; written in the file's indentation; <Esc> keeps their defaults | done |
 | comments | `<!-- -->` in HTML, `/* */` in CSS, `{/* */}` on lines among JSX children (`//` elsewhere) | done |
 | `it` / `at` | tag objects, skipping `{...}` in JSX attributes | done |
 | `if` `ic` `ia`, folds | functions (incl. arrows, methods), classes / interfaces / enums, arguments; CSS rules; HTML elements | done |
@@ -813,8 +835,8 @@ src/terminal/
 
 ## Debugger (gdb)
 
-`debugging.zig` is the editor's side (what to debug, the stop, breakpoints;
-its state is `Editor.dbg`). `Debugger.zig` speaks the Debug Adapter Protocol to `gdb -i dap` (through the
+`debug/debugging.zig` is the editor's side (what to debug, the stop, breakpoints;
+its state is `Editor.dbg`); `debug/plan.zig` works out what to build and which program to start from a run command. `debug/Debugger.zig` speaks the Debug Adapter Protocol to `gdb -i dap` (through the
 LSP's stdio client; started with `setsid` so gdb doesn't take the terminal,
 and killed with SIGKILL: gdb ignores SIGTERM). The program runs on the run
 popup's own terminal (gdb's `inferior-tty`, held open by a waiting process),
@@ -823,7 +845,7 @@ so its output and input work as in a plain run; Ctrl-C there pauses it.
 - **Starting.** In `SPC r`, Ctrl-Enter runs the command under gdb; plain
   Enter does too when the project has breakpoints switched on. `SPC d r`
   runs the last runner command the same way, `R` under gdb always.
-- **From a command to a program** (`Debugger.plan`): `./app args` and
+- **From a command to a program** (`plan.zig`, `plan`): `./app args` and
   `make && ./app` name it; `zig run x.zig` is built to a path zile chooses.
   For `zig build <step>` and `cargo run` the build runs first, then the
   build system is asked which program it made (`Debugger.Query`, off the
@@ -864,7 +886,7 @@ so its output and input work as in a plain run; Ctrl-C there pauses it.
   "Debugger values at line ends" turns it off. The preview's variables
   scroll with `J` / `K` (Shift-Up / Shift-Down while typing), as any
   picker's preview does.
-- **Printers** (`src/gdb_setup.py`, embedded and sent to gdb at the
+- **Printers** (`src/debug/gdb_setup.py`, embedded and sent to gdb at the
   start): what gdb doesn't find on its own. C needs none; C++'s come with
   the compiler and gdb loads them. Rust's (`String`, `Vec`, `HashMap`)
   come with the toolchain but only `rust-gdb` says where: a Rust program

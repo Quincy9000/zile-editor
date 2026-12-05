@@ -112,7 +112,7 @@ pub const State = struct {
 /// `SPC a w`: the selected lines (in normal mode, the cursor's line) are
 /// what to rewrite; the box asks how.
 pub fn prompt(ed: *Editor) !void {
-    if (ed.cmd_float != null) return;
+    if (ed.cmd.window != null) return;
     const s = &ed.inline_edit;
     if (s.job != null) return ed.setMessage(.info, "{s} is still writing the last one", .{claude_chat.who(ed)});
     if (ed.window.term != null or ed.buffer.read_only) return ed.setMessage(.info, "nothing here for {s} to rewrite", .{claude_chat.who(ed)});

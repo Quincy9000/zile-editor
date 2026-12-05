@@ -2,14 +2,54 @@
 
 const std = @import("std");
 const Io = std.Io;
-const indents = @import("../core/indent.zig");
 const Editor = @import("../Editor.zig");
 const inlay = @import("inlay.zig");
-const IndentGuide = Editor.IndentGuide;
-const indent_guide_delay_ms = Editor.indent_guide_delay_ms;
-const Toast = Editor.Toast;
-const max_toasts = Editor.max_toasts;
-const Message = Editor.Message;
+
+/// A notification shown at the top right for a few seconds (mini.notify):
+/// things that happen on their own (a language server's progress, a git
+/// command finishing), as opposed to the status line's answer to a key.
+pub const Toast = struct {
+    kind: Message.Kind = .info,
+    /// Progress toasts are found again by key and updated in place.
+    key: u64 = 0,
+    /// Still in progress: stays up until it is done.
+    busy: bool = false,
+    expires: Io.Timestamp = .zero,
+    buf: [160]u8 = undefined,
+    len: usize = 0,
+
+    pub const lifetime_ms = 4000;
+    pub const fade_ms = 500;
+
+    pub fn text(t: *const Toast) []const u8 {
+        return t.buf[0..t.len];
+    }
+
+    pub fn set(t: *Toast, comptime fmt: []const u8, args: anytype) void {
+        var w: Io.Writer = .fixed(&t.buf);
+        w.print(fmt, args) catch {};
+        t.len = w.buffered().len;
+    }
+};
+
+/// A past message or notification (`SPC f n`). `text` is owned.
+pub const HistoryEntry = struct {
+    kind: Message.Kind,
+    text: []u8,
+};
+
+pub const max_toasts = 6;
+
+pub const Message = struct {
+    pub const Kind = enum { info, err };
+    kind: Kind = .info,
+    buf: [256]u8 = undefined,
+    len: usize = 0,
+
+    pub fn text(m: *const Message) []const u8 {
+        return m.buf[0..m.len];
+    }
+};
 
 pub fn timeAfter(ed: *const Editor, ms: i64) Io.Timestamp {
     const now = Io.Timestamp.now(ed.io, .awake);
@@ -66,38 +106,10 @@ pub fn wantsFrames(ed: *const Editor) bool {
     // Hints waiting out their debounce: a frame has to come to ask for them.
     if (inlay.inlayHintsDue(ed)) return true;
     // A guide is waiting out its delay, or growing: frames have to come.
-    if (ed.indent_candidate != null) return true;
-    if (ed.indent_guide) |g| if (g.growing(ed.now, ed.view.top, ed.view.top + ed.view.rows)) return true;
+    if (ed.guide.candidate != null) return true;
+    if (ed.guide.shown) |g| if (g.growing(ed.now, ed.view.top, ed.view.top + ed.view.rows)) return true;
     // The pointer resting on a diagnostic: a frame has to come to show it.
     if (ed.mouse_hover) |h| if (h.rest.waiting(ed)) return true;
     if (ed.cursor_rest) |c| if (ed.mode == .normal and c.rest.waiting(ed)) return true;
     return false;
-}
-
-/// Decides which indent scope guide is drawn this frame: the cursor's scope
-/// once it has been the same for a moment. Moving on to another block hides
-/// the guide at once; the new one appears when the cursor settles.
-pub fn tickIndentGuide(ed: *Editor) void {
-    const want: ?IndentGuide = blk: {
-        if (!ed.options.indent_scope or ed.ghost != null or ed.window.term != null) break :blk null;
-        const s = indents.scope(ed.text(), ed.cursorLine(), ed.options.tab_width, true) orelse break :blk null;
-        break :blk .{ .buffer = ed.buffer, .scope = s };
-    };
-    if (IndentGuide.same(want, ed.indent_guide)) {
-        if (ed.indent_guide) |*g| g.scope = want.?.scope; // its end may have moved
-        ed.indent_candidate = null;
-        return;
-    }
-    ed.indent_guide = null;
-    if (want == null) {
-        ed.indent_candidate = null;
-    } else if (!IndentGuide.same(want, ed.indent_candidate)) {
-        ed.indent_candidate = want;
-        ed.indent_since = ed.now;
-    } else if (ed.indent_since.durationTo(ed.now).nanoseconds >= indent_guide_delay_ms * std.time.ns_per_ms) {
-        ed.indent_guide = want;
-        ed.indent_guide.?.origin = std.math.clamp(ed.cursorLine(), want.?.scope.first, want.?.scope.last);
-        ed.indent_guide.?.born = ed.now;
-        ed.indent_candidate = null;
-    }
 }

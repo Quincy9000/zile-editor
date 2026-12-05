@@ -55,7 +55,7 @@ test "scratch pads: SPC t s lists them; Tab writes in one (saved), n makes anoth
     try testing.expect(Editor.side_float.focused(&ed));
     try testing.expect(std.mem.endsWith(u8, ed.buffer.path.?, "scratch.md"));
     try ed.feed("inote<Esc><Tab>");
-    try testing.expectEqual(null, ed.side_window);
+    try testing.expectEqual(null, ed.side.window);
     try testing.expect(p.shown and p.focus);
     try expectText(&ed, "code");
     const saved = try tmp.dir.readFileAlloc(testing.io, "scratch.md", testing.allocator, .limited(1024));
@@ -300,7 +300,7 @@ test "zoom keys request a size change" {
 test "SPC w: the windows picker flips, moves, makes, resizes, swaps, maximises" {
     var ed = try testEditor("one\ntwo");
     defer ed.deinit();
-    try ed.openFile("src/pairs.zig");
+    try ed.openFile("src/editing/pairs.zig");
     ed.windows.layout(.{ .w = 100, .h = 50 }, 1, 1);
     try ed.feed("<Space>w");
     try testing.expectEqual(.windows, ed.picker.?.kind);
@@ -312,7 +312,7 @@ test "SPC w: the windows picker flips, moves, makes, resizes, swaps, maximises" 
     try testing.expectEqual(null, ed.picker);
     try testing.expectEqual(2, ed.window_list.items.len);
     const right = ed.window;
-    try ed.openFile("src/format.zig"); // a file of its own
+    try ed.openFile("src/editing/format.zig"); // a file of its own
     ed.windows.layout(.{ .w = 100, .h = 50 }, 1, 1);
     // SPC w Enter: the other window (the one you're in is listed last).
     try ed.feed("<Space>w");
@@ -375,7 +375,7 @@ test "QQ quits without asking, even with unsaved changes; Qq still records" {
     var ed = try testEditor("one");
     defer ed.deinit();
     try ed.feed("Qqxx");
-    try testing.expectEqual('q', ed.macro_register.?);
+    try testing.expectEqual('q', ed.macro.register.?);
     try ed.feed("Q");
     try testing.expect(!ed.should_quit);
     try ed.feed("QQ");

@@ -30,7 +30,7 @@ pub fn browseInto(ed: *Editor, name: []const u8) !void {
         std.fmt.bufPrint(&home_buf, "{s}{s}", .{ std.mem.span(std.c.getenv("HOME") orelse ""), name[1..] }) catch name
     else
         name;
-    const target = try std.fs.path.resolve(ed.gpa, &.{ ed.browse_dir.items, named });
+    const target = try std.fs.path.resolve(ed.gpa, &.{ ed.browse.dir.items, named });
     defer ed.gpa.free(target);
     var dir = Io.Dir.cwd().openDir(ed.io, target, .{ .iterate = true }) catch |err|
         return ed.setMessage(.err, "can't open {s}: {s}", .{ target, @errorName(err) });
@@ -42,7 +42,7 @@ pub fn browseInto(ed: *Editor, name: []const u8) !void {
 
 /// Goes up one folder, selecting the one we came from.
 pub fn browseUp(ed: *Editor) !void {
-    const cur = ed.browse_dir.items;
+    const cur = ed.browse.dir.items;
     const parent = std.fs.path.dirname(cur) orelse return; // at the root
     var came_from: [Io.Dir.max_name_bytes + 1]u8 = undefined;
     const sel = try std.fmt.bufPrint(&came_from, "{s}/", .{std.fs.path.basename(cur)});
@@ -57,22 +57,22 @@ pub fn browsePath(ed: *Editor, name: []const u8) ![]u8 {
     // Files from elsewhere (typed search): `~/...` and absolute paths.
     if (std.mem.startsWith(u8, name, "~/")) if (std.c.getenv("HOME")) |h| return std.fs.path.join(ed.gpa, &.{ std.mem.span(h), name[2..] });
     if (std.fs.path.isAbsolute(name)) return ed.gpa.dupe(u8, name);
-    return std.fs.path.join(ed.gpa, &.{ ed.browse_dir.items, name });
+    return std.fs.path.join(ed.gpa, &.{ ed.browse.dir.items, name });
 }
 
 pub fn setBrowseDir(ed: *Editor, dir: []const u8) !void {
-    ed.browse_dir.clearRetainingCapacity();
-    try ed.browse_dir.appendSlice(ed.gpa, dir);
+    ed.browse.dir.clearRetainingCapacity();
+    try ed.browse.dir.appendSlice(ed.gpa, dir);
     // The display form: "~" for home, always ending in "/".
-    ed.browse_label.clearRetainingCapacity();
+    ed.browse.label.clearRetainingCapacity();
     const home: []const u8 = if (std.c.getenv("HOME")) |h| std.mem.span(h) else "";
     if (home.len > 1 and std.mem.startsWith(u8, dir, home) and
         (dir.len == home.len or dir[home.len] == '/'))
     {
-        try ed.browse_label.append(ed.gpa, '~');
-        try ed.browse_label.appendSlice(ed.gpa, dir[home.len..]);
-    } else try ed.browse_label.appendSlice(ed.gpa, dir);
-    if (ed.browse_label.items[ed.browse_label.items.len - 1] != '/') try ed.browse_label.append(ed.gpa, '/');
+        try ed.browse.label.append(ed.gpa, '~');
+        try ed.browse.label.appendSlice(ed.gpa, dir[home.len..]);
+    } else try ed.browse.label.appendSlice(ed.gpa, dir);
+    if (ed.browse.label.items[ed.browse.label.items.len - 1] != '/') try ed.browse.label.append(ed.gpa, '/');
 }
 
 // File operations in the browser's list (normal mode): `o` new folder,
@@ -117,17 +117,17 @@ pub fn browseOp(ed: *Editor, op: BrowseOp) !void {
     switch (op) {
         .copy => {
             if (is_dir) return ed.setMessage(.info, "copying a whole folder isn't supported (m moves one)", .{});
-            try setBrowseSlot(ed, &ed.browse_clip, abs);
+            try setBrowseSlot(ed, &ed.browse.clip, abs);
             ed.setMessage(.info, "copied \"{s}\": p pastes it into the folder shown", .{name});
         },
         .rename, .move => {
-            try setBrowseSlot(ed, &ed.browse_target, abs);
+            try setBrowseSlot(ed, &ed.browse.target, abs);
             picker_query.closePicker(ed);
             prompts.startSearch(ed, true, if (op == .rename) .browse_rename else .browse_move);
             try ed.search_prompt.?.input.set(ed.gpa, if (op == .rename) name else abs);
         },
         .delete => {
-            try setBrowseSlot(ed, &ed.browse_target, abs);
+            try setBrowseSlot(ed, &ed.browse.target, abs);
             picker_query.closePicker(ed);
             try ed.openPicker(.confirm_remove, "");
         },
@@ -136,7 +136,7 @@ pub fn browseOp(ed: *Editor, op: BrowseOp) !void {
 }
 
 pub fn browsePaste(ed: *Editor) !void {
-    const src = ed.browse_clip orelse return ed.setMessage(.info, "nothing copied (yy on a file copies it)", .{});
+    const src = ed.browse.clip orelse return ed.setMessage(.info, "nothing copied (yy on a file copies it)", .{});
     const base = std.fs.path.basename(src);
     var dest = try browsePath(ed, base);
     defer ed.gpa.free(dest);
@@ -170,7 +170,7 @@ pub fn finishBrowsePrompt(ed: *Editor, kind: PromptKind) !void {
     }
     const cwd = Io.Dir.cwd();
     // Relative names are inside the folder shown.
-    const dest = try std.fs.path.resolve(ed.gpa, &.{ ed.browse_dir.items, typed });
+    const dest = try std.fs.path.resolve(ed.gpa, &.{ ed.browse.dir.items, typed });
     defer ed.gpa.free(dest);
     switch (kind) {
         .browse_new_folder => {
@@ -194,7 +194,7 @@ pub fn finishBrowsePrompt(ed: *Editor, kind: PromptKind) !void {
             return ed.openFile(dest);
         },
         .browse_rename, .browse_move => {
-            const old = ed.browse_target orelse return;
+            const old = ed.browse.target orelse return;
             if (std.mem.eql(u8, old, dest)) return reopenBrowser(ed, null);
             if (formatting.fileExists(ed, dest)) {
                 ed.setMessage(.err, "\"{s}\" already exists", .{typed});
@@ -237,10 +237,10 @@ pub fn retargetBuffers(ed: *Editor, old: []const u8, new: []const u8) !void {
     }
 }
 
-/// The delete confirmation answered: removes `browse_target` (a folder with
+/// The delete confirmation answered: removes `browse.target` (a folder with
 /// everything in it) and closes unmodified buffers of what is gone.
 pub fn browseRemove(ed: *Editor, confirmed: bool) !void {
-    const target = ed.browse_target orelse return;
+    const target = ed.browse.target orelse return;
     defer reopenBrowser(ed, null);
     if (!confirmed) return ed.setMessage(.info, "kept \"{s}\"", .{std.fs.path.basename(target)});
     const cwd = Io.Dir.cwd();

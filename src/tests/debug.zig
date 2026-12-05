@@ -4,8 +4,9 @@ const std = @import("std");
 const testing = std.testing;
 const Io = std.Io;
 const sources = @import("../picker/sources.zig");
-const Debugger = @import("../Debugger.zig");
-const debugging = @import("../debugging.zig");
+const Debugger = @import("../debug/Debugger.zig");
+const debug_plan = @import("../debug/plan.zig");
+const debugging = @import("../debug/debugging.zig");
 const Editor = @import("../Editor.zig");
 const Mode = Editor.Mode;
 const support = @import("support.zig");
@@ -111,7 +112,7 @@ test "debugging: a breakpoint stops the program there, stepping, locals, the exi
     try testing.expect(ed.popup == .run);
     // The popup's title goes by the program's exit, not its stand-in's.
     try testing.expectEqual(7, ed.dbg.outcome.?.exited);
-    try testing.expect(ed.run_debug);
+    try testing.expect(ed.runner.debug);
     const shown = try ed.run.?.screenText(gpa);
     defer gpa.free(shown);
     try testing.expect(std.mem.indexOf(u8, shown, "x=5") != null);
@@ -304,9 +305,9 @@ test "debugging a build's program: the only one is used, several are asked for; 
 
     var ed = try testEditor("");
     defer ed.deinit();
-    ed.run_memory_path = try gpa.dupe(u8, "/nonexistent/run-commands");
+    ed.runner.memory_path = try gpa.dupe(u8, "/nonexistent/run-commands");
     try ed.openFile(src);
-    const plan: Debugger.Plan = .{ .program = @constCast("zig-out/bin"), .newest_in = true, .args = &.{} };
+    const plan: debug_plan.Plan = .{ .program = @constCast("zig-out/bin"), .newest_in = true, .args = &.{} };
     // The build made one program: it's debugged, no question.
     try debugging.launch(&ed, plan);
     try S.untilFound(&ed);
@@ -370,7 +371,7 @@ test "debugging a build's program: the only one is used, several are asked for; 
 test "SPC d: C-j / C-k move the editor's cursor, the picker staying open; b there" {
     var ed = try testEditor("a\nb\nc\nd");
     defer ed.deinit();
-    ed.run_memory_path = try testing.allocator.dupe(u8, "/nonexistent/run-commands");
+    ed.runner.memory_path = try testing.allocator.dupe(u8, "/nonexistent/run-commands");
     ed.buffer.path = try ed.gpa.dupe(u8, "/nonexistent/x.c");
     ed.next_picker_root = "/nonexistent";
     try ed.feed("<Space>d");
@@ -412,16 +413,16 @@ test "debugging a runner command: the first time it comes up to change; remember
 
     var ed = try testEditor("");
     defer ed.deinit();
-    ed.run_memory_path = try gpa.dupe(u8, "/nonexistent/run-commands");
+    ed.runner.memory_path = try gpa.dupe(u8, "/nonexistent/run-commands");
     const cmd = try std.fmt.allocPrint(gpa, "{s} a", .{prog});
     defer gpa.free(cmd);
     // First time: the command editor, on the command, in normal mode.
     try debugging.debug(&ed, cmd);
-    try testing.expect(ed.cmd_float != null and ed.dbg.session == null);
+    try testing.expect(ed.cmd.window != null and ed.dbg.session == null);
     try testing.expectEqual(Mode.normal, ed.mode);
     try expectText(&ed, cmd);
     try ed.feed("A b<Esc><CR>"); // vim: another argument, then Enter debugs
-    try testing.expectEqual(null, ed.cmd_float);
+    try testing.expectEqual(null, ed.cmd.window);
     try testing.expect(ed.dbg.session != null);
     try S.untilEnd(&ed);
     {
@@ -431,7 +432,7 @@ test "debugging a runner command: the first time it comes up to change; remember
     }
     // Again: no question, the changed command.
     try debugging.debug(&ed, cmd);
-    try testing.expectEqual(null, ed.cmd_float);
+    try testing.expectEqual(null, ed.cmd.window);
     try testing.expect(ed.dbg.session != null);
     try testing.expect(std.mem.endsWith(u8, ed.dbg.command.?, " a b"));
     try S.untilEnd(&ed);
@@ -442,9 +443,9 @@ test "debugging a runner command: the first time it comes up to change; remember
     try testing.expect(row.edited);
     try testing.expectEqualStrings(cmd, row.from);
     try debugging.editCommandRow(&ed);
-    try testing.expect(ed.cmd_float != null);
+    try testing.expect(ed.cmd.window != null);
     try ed.feed("<Esc>");
-    try testing.expectEqual(null, ed.cmd_float);
+    try testing.expectEqual(null, ed.cmd.window);
 }
 
 test "breakpoints follow their lines through edits and undo" {

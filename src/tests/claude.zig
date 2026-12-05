@@ -24,7 +24,7 @@ test "AI suggestion: typing it out keeps it, Tab takes the rest, other keys drop
     var ed = try testEditor("");
     defer ed.deinit();
     try ed.feed("ireturn ");
-    ed.ai_suggestion = .{ .buffer = ed.buffer, .pos = ed.view.cursor, .text = try testing.allocator.dupe(u8, "a + b;\n}") };
+    ed.ai.suggestion = .{ .buffer = ed.buffer, .pos = ed.view.cursor, .text = try testing.allocator.dupe(u8, "a + b;\n}") };
     try ed.feed("a "); // matches: still offered, minus what was typed
     try testing.expectEqualStrings("+ b;\n}", ai_ghost.aiSuggestionHere(&ed).?);
     try ed.feed("<A-Right>"); // one character
@@ -34,12 +34,12 @@ test "AI suggestion: typing it out keeps it, Tab takes the rest, other keys drop
     try testing.expectEqualStrings("\n}", ai_ghost.aiSuggestionHere(&ed).?);
     try ed.feed("<A-;>"); // all of what's left
     try expectText(&ed, "return a + b;\n}");
-    try testing.expectEqual(null, ed.ai_suggestion);
+    try testing.expectEqual(null, ed.ai.suggestion);
     try ed.feed("<Tab>"); // Tab is just a tab
     try expectText(&ed, "return a + b;\n}   ");
 
     try ed.feed("<CR>");
-    ed.ai_suggestion = .{ .buffer = ed.buffer, .pos = ed.view.cursor, .text = try testing.allocator.dupe(u8, "xyz") };
+    ed.ai.suggestion = .{ .buffer = ed.buffer, .pos = ed.view.cursor, .text = try testing.allocator.dupe(u8, "xyz") };
     try ed.feed("q"); // doesn't match: gone
     try testing.expectEqual(null, ai_ghost.aiSuggestionHere(&ed));
     try ed.feed("<Esc>");
@@ -231,9 +231,9 @@ test "a file opened while the box is up: the box closes first, the file's buffer
     try ed.openFile(file);
     const second = ed.buffer;
     try claude_panel.claudeAskPrompt(&ed);
-    try testing.expect(ed.cmd_float != null);
+    try testing.expect(ed.cmd.window != null);
     ed.switchTo(first);
-    try testing.expectEqual(null, ed.cmd_float);
+    try testing.expectEqual(null, ed.cmd.window);
     try testing.expectEqual(first, ed.buffer);
     try testing.expectEqual(2, ed.buffers.items.len);
     try testing.expect(std.mem.endsWith(u8, second.path.?, "/b.zig"));
@@ -260,20 +260,20 @@ test "SPC a s: the selection goes to the conversation zile draws, through the bo
     try ed.feed("Vj");
     try claude_panel.claudeMention(&ed);
     try testing.expectEqual(null, ed.claude);
-    try testing.expect(ed.cmd_float != null);
+    try testing.expect(ed.cmd.window != null);
     var title: [64]u8 = undefined;
     try testing.expectEqualStrings("Tell Claude about a.zig:1-2", claude_panel.tellTitle(&ed, &title));
     // The selection is still drawn in the code while the box is open...
     const box = ed.window;
-    window_ops.focusWindow(&ed, ed.cmd_return.?);
+    window_ops.focusWindow(&ed, ed.cmd.return_to.?);
     try testing.expect(code_motion.selectionShown(&ed));
     window_ops.focusWindow(&ed, box);
     try testing.expect(!code_motion.selectionShown(&ed));
     // ...and selected again when it closes.
     try ed.feed("<Esc><Esc>");
-    try testing.expectEqual(null, ed.cmd_float);
+    try testing.expectEqual(null, ed.cmd.window);
     try testing.expectEqual(Editor.Mode.visual, ed.mode);
-    try testing.expect(ed.visual_line);
+    try testing.expect(ed.visual.line);
 }
 
 test "SPC a i: a box to tell Claude something; Enter sends it and the code keeps the keyboard" {
@@ -308,10 +308,10 @@ test "SPC a i: a box to tell Claude something; Enter sends it and the code keeps
 
     // Esc in normal mode closes the box, nothing sent.
     try claude_panel.claudeAskPrompt(&ed);
-    try testing.expect(ed.cmd_float != null);
+    try testing.expect(ed.cmd.window != null);
     try testing.expectEqual(Editor.Mode.insert, ed.mode);
     try ed.feed("never mind<Esc><Esc>");
-    try testing.expectEqual(null, ed.cmd_float);
+    try testing.expectEqual(null, ed.cmd.window);
     try testing.expect(!c.saying());
     try testing.expectEqual(2, ed.window_list.items.len);
 
@@ -322,7 +322,7 @@ test "SPC a i: a box to tell Claude something; Enter sends it and the code keeps
     var title: [64]u8 = undefined;
     try testing.expectEqualStrings("Tell Claude about a.zig:1-2", claude_panel.tellTitle(&ed, &title));
     try ed.feed("why twoo<Esc>xa?<CR>");
-    try testing.expectEqual(null, ed.cmd_float);
+    try testing.expectEqual(null, ed.cmd.window);
     try testing.expectEqual(code_window, ed.window); // the panel shows, the code has the keys
     try testing.expectEqual(2, ed.window_list.items.len);
     try testing.expectEqual(Editor.Mode.normal, ed.mode);
@@ -353,7 +353,7 @@ test "Claude drawn by zile: a row for each thing said, a picker to answer what i
     // The box says it; the conversation shows in its panel, the code keeps the keys.
     try claude_panel.claudeAskPrompt(&ed);
     try ed.feed("fix it<CR>");
-    try testing.expectEqual(null, ed.cmd_float);
+    try testing.expectEqual(null, ed.cmd.window);
     try testing.expect(p.shown and !p.focus);
     try testing.expectEqual(1, ed.window_list.items.len); // a panel, not a split
     try testing.expectEqual(1, c.entries.items.len);
@@ -439,11 +439,11 @@ test "Claude drawn by zile: a row for each thing said, a picker to answer what i
     try ed.feed("vl<Esc>"); // (an Esc that ends a selection stays)
     try testing.expect(Editor.side_float.focused(&ed));
     try ed.feed("<Tab>");
-    try testing.expectEqual(null, ed.side_window);
+    try testing.expectEqual(null, ed.side.window);
     try testing.expect(p.shown and p.focus);
     try expectText(&ed, "ode");
     try ed.feed("<Tab><Esc>");
-    try testing.expectEqual(null, ed.side_window);
+    try testing.expectEqual(null, ed.side.window);
     try testing.expect(p.shown and p.focus);
     // Rows that come while another is being read don't take the selection.
     try c.event("{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Done.\"}}}");
@@ -454,9 +454,9 @@ test "Claude drawn by zile: a row for each thing said, a picker to answer what i
     try testing.expect(p.follow);
     // `i` is the box; Esc Esc closes it, the panel has the keys again.
     try ed.feed("i");
-    try testing.expect(ed.cmd_float != null);
+    try testing.expect(ed.cmd.window != null);
     try ed.feed("<Esc><Esc>");
-    try testing.expectEqual(null, ed.cmd_float);
+    try testing.expectEqual(null, ed.cmd.window);
     try testing.expect(p.focus);
     // `o`: the row in a buffer of its own, to yank part of it; not to change.
     try ed.feed("ggjo");
@@ -509,16 +509,16 @@ test "Claude's slash commands and models: the CLI's own lists, in pickers" {
     try testing.expectEqual(2, ed.picker.?.rowCount());
     try ed.feed("rev<CR>");
     try testing.expectEqual(null, ed.picker);
-    try testing.expect(ed.cmd_float != null);
+    try testing.expect(ed.cmd.window != null);
     try expectText(&ed, "/review ");
     try ed.feed("the last commit<CR>");
-    try testing.expectEqual(null, ed.cmd_float);
+    try testing.expectEqual(null, ed.cmd.window);
     try testing.expectEqualStrings("/review the last commit", c.entries.items[c.entries.items.len - 1].text.items);
 
     // `/` first in the box is that picker too.
     try claude_panel.claudeAskPrompt(&ed);
     try ed.feed("/");
-    try testing.expectEqual(null, ed.cmd_float);
+    try testing.expectEqual(null, ed.cmd.window);
     try testing.expectEqual(.claude_commands, ed.picker.?.kind);
     try ed.feed("<Esc><Esc>");
     try testing.expectEqual(null, ed.picker);
@@ -680,7 +680,7 @@ test "SPC a w: a selection rewritten by Claude in place, as a diff to take or dr
     // The lines selected are what Claude is given, with what is around them.
     try ed.feed("jVj");
     try claude_inline.prompt(&ed);
-    try testing.expect(ed.cmd_float != null);
+    try testing.expect(ed.cmd.window != null);
     var title: [64]u8 = undefined;
     try testing.expectEqualStrings("Rewrite a.zig:2-3 with Claude", claude_inline.title(&ed, &title));
     const q = try claude_inline.question(&ed, target, .{ 1, 2 }, "make them const");
@@ -688,7 +688,7 @@ test "SPC a w: a selection rewritten by Claude in place, as a diff to take or dr
     try testing.expect(std.mem.indexOf(u8, q, "Instruction: make them const") != null);
     try testing.expect(std.mem.indexOf(u8, q, "<before>\nconst a = 1;\n</before>\n<selected>\nvar b = 2;\nvar c = 3;\n</selected>\n<after>\nconst d = 4;\n</after>") != null);
     try ed.feed("make them const<CR>");
-    try testing.expectEqual(null, ed.cmd_float);
+    try testing.expectEqual(null, ed.cmd.window);
 
     // What it wrote (a fence around it is taken off) shows as a diff.
     try claude_inline.finish(&ed, "```zig\nconst b = 2;\nconst c = 3;\n```\n");

@@ -18,7 +18,7 @@ const Syntax = @import("../syntax/Syntax.zig");
 const Git = @import("../git/Git.zig");
 const diff = @import("../git/diff.zig");
 const motions = @import("../core/motions.zig");
-const Windows = @import("../Windows.zig");
+const Windows = @import("../core/Windows.zig");
 const Editor = @import("../Editor.zig");
 const window_ops = @import("window_ops.zig");
 const git_ops = @import("git_ops.zig");
@@ -136,7 +136,7 @@ fn toFirstChange(ed: *Editor) void {
 /// from either side): back to the one window.
 pub fn toggleFile(ed: *Editor) !void {
     if (ed.comparing != null) return close(ed);
-    if (ed.window.term != null or @import("side_float.zig").focused(ed) or ed.cmd_float != null)
+    if (ed.window.term != null or @import("side_float.zig").focused(ed) or ed.cmd.window != null)
         return ed.setMessage(.info, "side by side is for a file in a code window", .{});
     const b = ed.buffer;
     const path = b.path orelse return ed.setMessage(.info, "this buffer has no file to compare", .{});
@@ -184,7 +184,7 @@ fn textAt(ed: *Editor, root: []const u8, rev: []const u8, rel: []const u8) ![]u8
 fn discard(ed: *Editor, b: *Buffer) void {
     if (!has(ed, b)) return;
     b.modified = false;
-    ed.killBuffer(b) catch {};
+    ed.killBuffer(b) catch |err| ed.failed("close the comparison", err);
 }
 
 /// Back to one window: the left one closes, our buffers with it.

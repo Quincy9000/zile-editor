@@ -6,32 +6,38 @@ const keys = @import("../input/keys.zig");
 const KeyEvent = keys.KeyEvent;
 const search = @import("../core/search.zig");
 const Regex = @import("../core/regex.zig");
-const operators = @import("../operators.zig");
+const operators = @import("../editing/operators.zig");
 const textobjects = @import("../core/textobjects.zig");
 const Editor = @import("../Editor.zig");
 const row_model = @import("row_model.zig");
 const code_motion = @import("code_motion.zig");
 const block_visual = @import("block_visual.zig");
 const prompts = @import("prompts.zig");
-const Cursor = Editor.Cursor;
+
+/// A cursor besides the primary one: position, visual anchor, wanted column.
+pub const Cursor = struct {
+    pos: usize,
+    anchor: usize,
+    want_col: ?usize = null,
+};
 
 /// After each key: replays the command once it is complete.
 pub fn multiAfterKey(ed: *Editor) void {
-    if (ed.replaying) return;
+    if (ed.multi.replaying) return;
     // (Ctrl-v and Ctrl-k in insert mode take more keys first.)
-    const done = (ed.mode == .insert and ed.insert_pending == .none) or ed.isIdle();
+    const done = (ed.mode == .insert and ed.insert.pending == .none) or ed.isIdle();
     if (!done) return;
-    defer ed.multi_keys.clearRetainingCapacity();
-    if (ed.multi_once or ed.mode == .picker or ed.mode == .picker_normal or ed.cursors.items.len == 0) return;
+    defer ed.multi.keys.clearRetainingCapacity();
+    if (ed.multi.once or ed.mode == .picker or ed.mode == .picker_normal or ed.cursors.items.len == 0) return;
     // Placing: a key that only moved you is yours alone (the cursors placed
     // stay where they were put). One that changed the text or the mode is
     // the first of the work they are for: placing is over, and they get it.
-    if (ed.cursors_placing) {
-        const moved_only = ed.mode == .normal and ed.multi_start.mode == .normal and ed.buffer.edit_version == ed.multi_start.version;
+    if (ed.multi.placing) {
+        const moved_only = ed.mode == .normal and ed.multi.start.mode == .normal and ed.buffer.edit_version == ed.multi.start.version;
         if (moved_only) return;
-        ed.cursors_placing = false;
+        ed.multi.placing = false;
     }
-    replayAtCursors(ed, ed.multi_keys.items);
+    replayAtCursors(ed, ed.multi.keys.items);
 }
 
 pub fn saveCursor(ed: *const Editor) Cursor {
@@ -40,30 +46,30 @@ pub fn saveCursor(ed: *const Editor) Cursor {
 
 pub fn replayAtCursors(ed: *Editor, keys_: []const KeyEvent) void {
     const final_mode = ed.mode;
-    const final_visual_line = ed.visual_line;
+    const final_visual_line = ed.visual.line;
     const final_highlight = ed.search_highlight;
     // `.` should repeat the primary's change, recorded once.
-    const capturing = ed.capturing;
-    const capture_repeatable = ed.capture_repeatable;
-    ed.capturing = false;
+    const capturing = ed.dot.capturing;
+    const capture_repeatable = ed.dot.repeatable;
+    ed.dot.capturing = false;
 
-    ed.primary_saved = saveCursor(ed);
-    ed.replaying = true;
+    ed.multi.primary_saved = saveCursor(ed);
+    ed.multi.replaying = true;
     for (0..ed.cursors.items.len) |i| {
         const c = ed.cursors.items[i];
         const len = ed.text().len();
         ed.view.cursor = @min(c.pos, len);
         ed.view.anchor = @min(c.anchor, len);
         ed.view.want_col = c.want_col;
-        ed.mode = ed.multi_start.mode;
-        ed.visual_line = ed.multi_start.visual_line;
+        ed.mode = ed.multi.start.mode;
+        ed.visual.line = ed.multi.start.visual_line;
         ed.op = null;
         ed.count = 0;
         ed.pending_len = 0;
         ed.register = null;
         ed.awaiting_register = false;
         ed.awaiting_char = null;
-        ed.insert_pending = .none;
+        ed.insert.pending = .none;
         for (keys_) |k| ed.handleKeyInner(k) catch {
             ed.resetCommand();
             break;
@@ -71,19 +77,19 @@ pub fn replayAtCursors(ed: *Editor, keys_: []const KeyEvent) void {
         if (ed.search_prompt != null) prompts.cancelSearch(ed);
         ed.cursors.items[i] = saveCursor(ed);
     }
-    ed.replaying = false;
-    const p = ed.primary_saved.?;
-    ed.primary_saved = null;
+    ed.multi.replaying = false;
+    const p = ed.multi.primary_saved.?;
+    ed.multi.primary_saved = null;
     ed.view.cursor = p.pos;
     ed.view.anchor = p.anchor;
     ed.view.want_col = p.want_col;
     ed.mode = final_mode;
-    ed.visual_line = final_visual_line;
+    ed.visual.line = final_visual_line;
     ed.search_highlight = final_highlight;
     ed.op = null;
     ed.awaiting_char = null;
-    ed.capturing = capturing;
-    ed.capture_repeatable = capture_repeatable;
+    ed.dot.capturing = capturing;
+    ed.dot.repeatable = capture_repeatable;
     mergeCursors(ed);
 }
 
@@ -101,7 +107,7 @@ pub fn shiftCursors(ed: *Editor, start: usize, end: usize, inserted: usize) void
         S.shift(&c.pos, start, end, inserted);
         S.shift(&c.anchor, start, end, inserted);
     }
-    if (ed.primary_saved) |*c| {
+    if (ed.multi.primary_saved) |*c| {
         S.shift(&c.pos, start, end, inserted);
         S.shift(&c.anchor, start, end, inserted);
     }
@@ -147,7 +153,7 @@ pub fn addCursorHere(ed: *Editor) !void {
 
 pub fn clearCursors(ed: *Editor) void {
     ed.cursors.clearRetainingCapacity();
-    ed.cursors_placing = false;
+    ed.multi.placing = false;
 }
 
 /// `qp`: a cursor stays here, and placing begins (or goes on): move to
@@ -156,19 +162,19 @@ pub fn clearCursors(ed: *Editor) void {
 pub fn placeCursor(ed: *Editor) !void {
     const here = ed.view.cursor;
     for (ed.cursors.items) |c| if (c.pos == here) {
-        ed.cursors_placing = true;
+        ed.multi.placing = true;
         return ed.setMessage(.info, "a cursor is here already ({d} placed): move, then qp for the next; an edit uses them", .{ed.cursors.items.len});
     };
     try addCursorHere(ed);
-    ed.cursors_placing = true;
+    ed.multi.placing = true;
     ed.setMessage(.info, "{d} placed: move, then qp for the next; an edit (i, a, c, d...) uses them, and where you are", .{ed.cursors.items.len});
 }
 
 pub fn removeLastCursor(ed: *Editor) void {
     // While placing: the cursor placed last goes, and you stay where you are.
-    if (ed.cursors_placing) {
+    if (ed.multi.placing) {
         _ = ed.cursors.pop();
-        if (ed.cursors.items.len == 0) ed.cursors_placing = false;
+        if (ed.cursors.items.len == 0) ed.multi.placing = false;
         return ed.setMessage(.info, "{d} placed", .{ed.cursors.items.len});
     }
     if (ed.cursors.pop()) |c| {
@@ -186,7 +192,7 @@ pub fn reportCursors(ed: *Editor) void {
 /// the cursor (whole words only).
 pub fn matchTarget(ed: *Editor) ?struct { start: usize, end: usize, whole: bool } {
     const t = ed.text();
-    if (ed.mode == .visual and !ed.visual_line) {
+    if (ed.mode == .visual and !ed.visual.line) {
         const r = code_motion.visualRange(ed);
         if (r.end > r.start) return .{ .start = r.start, .end = r.end, .whole = false };
         return null;
@@ -270,7 +276,7 @@ pub fn startSelectIn(ed: *Editor) void {
     const t = ed.text();
     // From normal mode there is no selection: the whole file.
     var r: operators.Range = if (ed.mode == .visual) code_motion.visualRange(ed) else .{ .start = 0, .end = t.len() };
-    if (ed.visual_line) {
+    if (ed.visual.line) {
         r.start = t.lineStart(t.lineOf(r.start));
         r.end = t.lineEnd(t.lineOf(@max(r.start, r.end -| 1)));
     }
@@ -326,7 +332,7 @@ pub fn cursorsFromPrompt(ed: *Editor) !void {
     }
     clearCursors(ed);
     if (ed.mode != .visual) ed.enterVisual(false);
-    ed.visual_line = false;
+    ed.visual.line = false;
     for (matches.items, 0..) |m, k| {
         const c: Cursor = .{ .pos = motions.prevChar(t, m.start + m.len), .anchor = m.start };
         if (k == primary) {
@@ -334,7 +340,7 @@ pub fn cursorsFromPrompt(ed: *Editor) !void {
             ed.view.anchor = c.anchor;
         } else try ed.cursors.append(ed.gpa, c);
     }
-    ed.matches_selected = true;
+    ed.multi.matches_selected = true;
     reportCursors(ed);
 }
 

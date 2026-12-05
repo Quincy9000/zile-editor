@@ -7,7 +7,7 @@ const Buffer = @import("../core/Buffer.zig");
 const Text = @import("../core/Text.zig");
 const diff = @import("../git/diff.zig");
 const Lsp = @import("../lsp/Lsp.zig");
-const format = @import("../format.zig");
+const format = @import("../editing/format.zig");
 const Editor = @import("../Editor.zig");
 const file_ops = @import("file_ops.zig");
 const notifications = @import("notifications.zig");
@@ -235,7 +235,7 @@ pub fn listIndex(ed: *const Editor, b: *const Buffer) ?usize {
 /// Cycles through buffers in list order.
 pub fn cycleBuffer(ed: *Editor, delta: isize) void {
     // The command editor's buffer isn't one of the list.
-    if (ed.cmd_float != null) return ed.setMessage(.info, "close the command editor first (<Esc> in normal mode)", .{});
+    if (ed.cmd.window != null) return ed.setMessage(.info, "close the command editor first (<Esc> in normal mode)", .{});
     const n: isize = @intCast(ed.buffers.items.len);
     const i: isize = @intCast(listIndex(ed, ed.buffer) orelse return ed.setMessage(.info, "this text isn't one of the buffers: Esc first", .{}));
     ed.switchTo(ed.buffers.items[@intCast(@mod(i + delta, n))]);

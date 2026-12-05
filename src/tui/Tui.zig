@@ -14,6 +14,7 @@ const Editor = @import("../Editor.zig");
 const Font = @import("../ui/Font.zig");
 const Theme = @import("../ui/Theme.zig");
 const render = @import("../ui/render.zig");
+const pointer = @import("../ui/pointer.zig");
 const gfx = @import("../ui/gfx.zig");
 const Grid = @import("Grid.zig");
 const input = @import("input.zig");
@@ -89,20 +90,7 @@ pub fn run(gpa: Allocator, io: Io, ed: *Editor, opts: Options) !void {
     var saved: std.c.termios = undefined;
     if (tty) {
         if (std.c.tcgetattr(stdin, &saved) != 0) return error.NotATerminal;
-        var raw = saved;
-        raw.iflag.BRKINT = false;
-        raw.iflag.ICRNL = false;
-        raw.iflag.INPCK = false;
-        raw.iflag.ISTRIP = false;
-        raw.iflag.IXON = false;
-        raw.oflag.OPOST = false;
-        raw.cflag.CSIZE = .CS8;
-        raw.lflag.ECHO = false;
-        raw.lflag.ICANON = false;
-        raw.lflag.IEXTEN = false;
-        raw.lflag.ISIG = false;
-        raw.cc[@intFromEnum(std.c.V.MIN)] = 1;
-        raw.cc[@intFromEnum(std.c.V.TIME)] = 0;
+        const raw = rawMode(saved);
         _ = std.c.tcsetattr(stdin, .FLUSH, &raw);
         crash_termios = saved;
         crash_state = .raw;
@@ -150,7 +138,7 @@ pub fn run(gpa: Allocator, io: Io, ed: *Editor, opts: Options) !void {
         // Scripted keys: one segment per few frames (results arrive between).
         if (!script_done and frames % 8 == 0) {
             if (script.next()) |segment| {
-                ed.feed(segment) catch {};
+                ed.feed(segment) catch |err| std.log.err("ZILE_TEST_KEYS: {s}", .{@errorName(err)});
             } else script_done = true;
         }
         ed.tick();
@@ -159,7 +147,7 @@ pub fn run(gpa: Allocator, io: Io, ed: *Editor, opts: Options) !void {
         const size = termSize(tty);
         try grid.resize(gpa, size[0], size[1]);
         const l = render.prepare(ed, &font, @intFromFloat(@as(f32, @floatFromInt(size[0])) * Grid.cell_w), @intFromFloat(@as(f32, @floatFromInt(size[1])) * Grid.cell_h));
-        render.draw(ed, &font, Theme.get(ed.theme_index), l);
+        render.draw(ed, &font, Theme.get(ed.theme.index), l);
         if (prev.len != grid.cells.len) {
             gpa.free(prev);
             prev = try gpa.alloc(Grid.Cell, grid.cells.len);
@@ -177,26 +165,52 @@ pub fn run(gpa: Allocator, io: Io, ed: *Editor, opts: Options) !void {
             return;
         }
 
-        // Wait for input, a wake-up, or (to notice resizes) a quarter second.
-        var fds = [_]std.c.pollfd{
-            .{ .fd = if (tty) stdin else -1, .events = std.c.POLL.IN, .revents = 0 },
-            .{ .fd = wake_fds[0], .events = std.c.POLL.IN, .revents = 0 },
-        };
         // Sooner when something on screen is due to change by itself.
         const timeout: c_int = if (pending.items.len > 0) 25 else if (!script_done) 60 else if (notifications.wantsFrames(ed)) 40 else 250;
-        const ready = std.c.poll(&fds, fds.len, timeout);
-        if (fds[1].revents != 0) {
-            var drain: [64]u8 = undefined;
-            while (std.c.read(wake_fds[0], &drain, drain.len) > 0) {}
-        }
-        if (tty and fds[0].revents != 0) {
-            var buf: [4096]u8 = undefined;
-            const n = std.c.read(stdin, &buf, buf.len);
-            if (n > 0) try pending.appendSlice(gpa, buf[0..@intCast(n)]);
-        }
+        const idle = try waitForInput(gpa, tty, &pending, timeout);
         // An escape sequence that stopped arriving is just <Esc>.
-        try handleInput(ed, &font, &pending, ready == 0);
+        try handleInput(ed, &font, &pending, idle);
     }
+}
+
+/// The terminal's settings in raw mode: every key as it is typed, no echo,
+/// no signals from Ctrl-C and co., no output processing.
+fn rawMode(saved: std.c.termios) std.c.termios {
+    var raw = saved;
+    raw.iflag.BRKINT = false;
+    raw.iflag.ICRNL = false;
+    raw.iflag.INPCK = false;
+    raw.iflag.ISTRIP = false;
+    raw.iflag.IXON = false;
+    raw.oflag.OPOST = false;
+    raw.cflag.CSIZE = .CS8;
+    raw.lflag.ECHO = false;
+    raw.lflag.ICANON = false;
+    raw.lflag.IEXTEN = false;
+    raw.lflag.ISIG = false;
+    raw.cc[@backingInt(std.c.V.MIN)] = 1;
+    raw.cc[@backingInt(std.c.V.TIME)] = 0;
+    return raw;
+}
+
+/// Waits for input, a wake-up, or `timeout_ms` (to notice resizes); what was
+/// typed goes on `pending`. True when nothing came.
+fn waitForInput(gpa: Allocator, tty: bool, pending: *std.ArrayList(u8), timeout_ms: c_int) !bool {
+    var fds = [_]std.c.pollfd{
+        .{ .fd = if (tty) stdin else -1, .events = std.c.POLL.IN, .revents = 0 },
+        .{ .fd = wake_fds[0], .events = std.c.POLL.IN, .revents = 0 },
+    };
+    const ready = std.c.poll(&fds, fds.len, timeout_ms);
+    if (fds[1].revents != 0) {
+        var drain: [64]u8 = undefined;
+        while (std.c.read(wake_fds[0], &drain, drain.len) > 0) {}
+    }
+    if (tty and fds[0].revents != 0) {
+        var buf: [4096]u8 = undefined;
+        const n = std.c.read(stdin, &buf, buf.len);
+        if (n > 0) try pending.appendSlice(gpa, buf[0..@intCast(n)]);
+    }
+    return ready == 0;
 }
 
 fn handleInput(ed: *Editor, font: *const Font, pending: *std.ArrayList(u8), idle: bool) !void {
@@ -226,17 +240,18 @@ fn paste(ed: *Editor, text: []const u8) void {
     if (prompts.activeInput(ed)) |inp| {
         var it = std.unicode.Utf8View.initUnchecked(text).iterator();
         while (it.nextCodepoint()) |cp| if (cp != '\n' and cp != '\r') inp.insert(ed.gpa, cp) catch return;
-        prompts.inputChanged(ed) catch {};
+        prompts.inputChanged(ed) catch |err| ed.failed("paste", err);
         return;
     }
     if (ed.mode == .insert) {
-        ed.insertText(text) catch {};
+        ed.insertText(text) catch |err| ed.failed("paste", err);
         return;
     }
     // As Ctrl+Shift+V does in the window: the registers stay as they are.
     ed.paste_text = text;
     defer ed.paste_text = null;
-    ed.feed("<C-S-v>") catch {};
+    // The key's own errors are shown by the key loop; this one can't fail.
+    ed.feed("<C-S-v>") catch unreachable;
 }
 
 /// Seconds on the editor's clock (double clicks).
@@ -273,8 +288,7 @@ fn mouse(ed: *Editor, font: *const Font, m: input.Mouse) void {
         .passed => {},
         .text => |w| {
             resting.mouseHover(ed, null);
-            const l = render.layoutFor(ed, font, w);
-            if (l.cellAt(font, x - l.x0, y - l.y0)) |cell| row_model.mousePress(ed, cell.row, cell.col, n_clicks);
+            pointer.pressText(ed, font, render.layoutFor(ed, font, w), x, y, n_clicks);
             return;
         },
     };
@@ -296,8 +310,7 @@ fn mouse(ed: *Editor, font: *const Font, m: input.Mouse) void {
     // dragging selects, letting go copies.
     if (ed.mouse_drag != null and (m.kind == .drag or m.kind == .release)) {
         if (m.kind == .release) return row_model.mouseRelease(ed);
-        const l = render.layoutFor(ed, font, ed.window);
-        if (l.cellAt(font, x - l.x0, y - l.y0)) |cell| row_model.mouseDrag(ed, cell.row, cell.col);
+        pointer.dragText(ed, font, x, y);
         return;
     }
     if (run_popup.popupTerminal(ed)) |t| {
@@ -312,7 +325,7 @@ fn mouse(ed: *Editor, font: *const Font, m: input.Mouse) void {
     if (m.kind == .wheel_up or m.kind == .wheel_down) {
         if (picker_ops.wheel(ed, x, y, if (m.kind == .wheel_up) -3 else 3)) return;
     }
-    if (ed.picker != null or ed.cmd_float != null) return;
+    if (ed.picker != null or ed.cmd.window != null) return;
     const w = ed.windows.at(x, y) orelse return;
     if (w.term) |t| {
         window_ops.focusWindow(ed, w);
@@ -330,12 +343,10 @@ fn mouse(ed: *Editor, font: *const Font, m: input.Mouse) void {
         },
         .press => {
             window_ops.focusWindow(ed, w);
-            const l = render.windowLayout(ed, font, w);
-            if (l.cellAt(font, x - l.x0, y - l.y0)) |cell| row_model.mousePress(ed, cell.row, cell.col, n_clicks);
+            pointer.pressText(ed, font, render.windowLayout(ed, font, w), x, y, n_clicks);
         },
         .drag => {
-            const l = render.layoutFor(ed, font, ed.window);
-            if (l.cellAt(font, x - l.x0, y - l.y0)) |cell| row_model.mouseDrag(ed, cell.row, cell.col);
+            pointer.dragText(ed, font, x, y);
         },
         .release => row_model.mouseRelease(ed),
         .move => {},
@@ -343,21 +354,7 @@ fn mouse(ed: *Editor, font: *const Font, m: input.Mouse) void {
 }
 
 /// Double and triple clicks (as in the window).
-var clicks: struct {
-    last_time: f64 = -10,
-    row: usize = 0,
-    col: usize = 0,
-    n: u8 = 0,
-
-    fn count(c: *@This(), row: usize, col: usize, now: f64) u8 {
-        const again = now - c.last_time < 0.4 and row == c.row and col == c.col;
-        c.n = if (again) @min(c.n + 1, 3) else 1;
-        c.last_time = now;
-        c.row = row;
-        c.col = col;
-        return c.n;
-    }
-} = .{};
+var clicks: pointer.ClickCounter = .{};
 
 /// One cell: its colours (when they aren't the pen's already), then its
 /// character.

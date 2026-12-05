@@ -4,7 +4,21 @@ const std = @import("std");
 const Buffer = @import("../core/Buffer.zig");
 const Lsp = @import("../lsp/Lsp.zig");
 const Editor = @import("../Editor.zig");
-const SignatureHelp = Editor.SignatureHelp;
+const Allocator = std.mem.Allocator;
+
+/// A signature: its label and the active parameter's range in it.
+pub const SignatureHelp = struct {
+    label: []u8,
+    param_start: usize = 0,
+    param_end: usize = 0,
+    /// First line of the documentation (of the parameter, else the call).
+    doc: []u8,
+
+    pub fn deinit(s: SignatureHelp, gpa: Allocator) void {
+        gpa.free(s.label);
+        gpa.free(s.doc);
+    }
+};
 
 pub fn closeSignature(ed: *Editor) void {
     const s = ed.signature orelse return;

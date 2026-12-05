@@ -4,7 +4,7 @@
 //! (`ai/Chat.zig` keeps them); beside the list, the whole of the selected
 //! row. What you say is typed in the box under it (`SPC a i`).
 //!
-//! Only the panel's state and keys are here; `ui/picker_view.zig` draws it.
+//! Only the panel's state and keys are here; `ui/chat_view.zig` draws it.
 
 const std = @import("std");
 const Io = std.Io;
@@ -341,9 +341,9 @@ pub fn answer(ed: *Editor, yes: bool) bool {
     // it there if need be), the second accepts it; the panel comes back.
     if (proposal(ed) != null) {
         const back = p.back;
-        finishEdit(ed, c, yes) catch {};
+        finishEdit(ed, c, yes) catch |err| ed.failed("finish the edit", err);
         tick(ed);
-        if (back != .no) show(ed, back == .focused) catch {};
+        if (back != .no) show(ed, back == .focused) catch |err| ed.failed("show the chat", err);
         return true;
     }
     if (!yes) {
@@ -372,7 +372,7 @@ fn face(ed: *Editor, a: Chat.Ask) void {
 
 fn reply(ed: *Editor, r: Chat.Reply) void {
     const c = ed.chat orelse return;
-    c.answer(r) catch {};
+    c.answer(r) catch |err| ed.failed("answer Claude", err);
     tick(ed);
 }
 
@@ -388,7 +388,7 @@ fn answerKey(ed: *Editor, cp: u21) bool {
         defer arena.deinit();
         const q = c.question(arena.allocator()) orelse return false;
         if (cp - '1' >= q.options.len) return true;
-        _ = c.choose(q.options[cp - '1'].label) catch {};
+        _ = c.choose(q.options[cp - '1'].label) catch |err| ed.failed("answer Claude", err);
         tick(ed);
         return true;
     }
@@ -435,7 +435,7 @@ pub fn menu(ed: *Editor, which: Menu) !void {
         .efforts => "effort levels are",
         .usage => "usage is",
         .sessions => "conversations are",
-    }});
+    } });
     try ed.openPicker(switch (which) {
         .commands => .claude_commands,
         .models => .claude_models,
@@ -648,13 +648,13 @@ fn select(ed: *Editor, row: usize) void {
 pub fn clickRow(ed: *Editor, row: usize, clicks: u8) void {
     ed.chat_panel.focus = true;
     select(ed, row);
-    if (clicks >= 2) intoText(ed) catch {};
+    if (clicks >= 2) intoText(ed) catch |err| ed.failed("open the row", err);
 }
 
 /// A click on the text side: into it (as Tab).
 pub fn clickText(ed: *Editor) void {
     ed.chat_panel.focus = true;
-    intoText(ed) catch {};
+    intoText(ed) catch |err| ed.failed("open the row", err);
 }
 
 fn scrollText(ed: *Editor, delta: isize) void {
@@ -672,7 +672,7 @@ pub fn wheel(ed: *Editor, x: f32, y: f32, lines: isize) bool {
     const p = &ed.chat_panel;
     const side = p.under(x, y) orelse return false;
     if (lines == 0) return true;
-    if (ed.side_window) |f| {
+    if (ed.side.window) |f| {
         if (ed.window == f) ed.scrollLines(lines);
     } else switch (side) {
         .rows => select(ed, if (lines > 0) p.sel + 1 else p.sel -| 1),
@@ -719,10 +719,10 @@ fn openRow(ed: *Editor) !void {
 /// panel's (all are, but SPC: the leader menu is the code's). While it is
 /// only shown (the code has the keyboard), Esc in normal mode hides it, and
 /// does what Esc does besides.
-pub fn key(ed: *Editor, ev: Editor.KeyEvent) bool {
+pub fn key(ed: *Editor, ev: Editor.KeyEvent) !bool {
     const p = &ed.chat_panel;
     if (!p.shown or side_float.focused(ed)) return false;
-    if (ed.picker != null or ed.cmd_float != null or ed.search_prompt != null or ed.popup != null) return false;
+    if (ed.picker != null or ed.cmd.window != null or ed.search_prompt != null or ed.popup != null) return false;
     if (!p.focus) {
         const esc = ev.key == .special and ev.key.special == .escape and !ev.mods.any();
         if (esc and ed.mode == .normal and ed.isIdle() and ed.cursors.items.len == 0 and ed.window.term == null) hide(ed);
@@ -736,8 +736,8 @@ pub fn key(ed: *Editor, ev: Editor.KeyEvent) bool {
     switch (ev.key) {
         .special => |sp| switch (sp) {
             .escape => hide(ed),
-            .tab => intoText(ed) catch {},
-            .enter => if (!answer(ed, true)) openRow(ed) catch {},
+            .tab => try intoText(ed),
+            .enter => if (!answer(ed, true)) try openRow(ed),
             .down => select(ed, p.sel + 1),
             .up => select(ed, p.sel -| 1),
             .page_down => scrollText(ed, half * 2),
@@ -762,18 +762,18 @@ pub fn key(ed: *Editor, ev: Editor.KeyEvent) bool {
                 p.pending_g = true;
             },
             'y' => if (selected(ed)) |e| {
-                ed.registers.store(null, .yank, e.text.items, false) catch {};
+                try ed.registers.store(null, .yank, e.text.items, false);
                 ed.setMessage(.info, "yanked the row ({d} lines); o opens it to yank part of it", .{std.mem.count(u8, e.text.items, "\n") + 1});
             },
-            'o' => openRow(ed) catch {},
-            'i', 'a' => @import("claude_panel.zig").claudeAskPrompt(ed) catch {},
+            'o' => try openRow(ed),
+            'i', 'a' => try @import("claude_panel.zig").claudeAskPrompt(ed),
             'q' => hide(ed),
-            '/' => menu(ed, .commands) catch {},
-            'm' => menu(ed, .models) catch {},
-            'p' => menu(ed, .modes) catch {},
-            'e' => menu(ed, .efforts) catch {},
-            'u' => menu(ed, .usage) catch {},
-            'r' => menu(ed, .sessions) catch {},
+            '/' => try menu(ed, .commands),
+            'm' => try menu(ed, .models),
+            'p' => try menu(ed, .modes),
+            'e' => try menu(ed, .efforts),
+            'u' => try menu(ed, .usage),
+            'r' => try menu(ed, .sessions),
             ' ' => {
                 p.focus = false;
                 return false;

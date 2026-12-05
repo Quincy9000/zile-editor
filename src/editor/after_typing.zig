@@ -47,7 +47,7 @@ pub fn isNumber(ed: *Editor, start: usize) bool {
 /// After typing in insert mode: asks for completions after one of the
 /// server's trigger characters (`.`, `::`, `->`...) or a character of a name.
 pub fn afterTyped(ed: *Editor, cp: u21) void {
-    if (ed.cursors.items.len > 0 or ed.replaying) return; // completion is single-cursor
+    if (ed.cursors.items.len > 0 or ed.multi.replaying) return; // completion is single-cursor
     // Signature help: `(` opens it, `,` updates it, `)` closes it.
     if (cp == ')') signature_help.closeSignature(ed);
     if (sql_ops.isSql(ed) and lsp_ops.lspFor(ed, ed.buffer) == null) {

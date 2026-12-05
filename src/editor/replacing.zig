@@ -1,7 +1,7 @@
 //! Find and replace across the project (`SPC c`; `<C-r>` in the grep picker).
 
 const std = @import("std");
-const Replace = @import("../Replace.zig");
+const Replace = @import("../editing/Replace.zig");
 const state_files = @import("state_files.zig");
 const picker_query = @import("picker_query.zig");
 const Editor = @import("../Editor.zig");
@@ -32,7 +32,7 @@ pub fn replaceProject(ed: *Editor) !void {
     if (ed.mode == .visual) {
         const range = code_motion.visualRange(ed);
         const t = ed.text();
-        if (!ed.visual_line and t.lineOf(range.start) == t.lineOf(range.end -| 1)) find = try ed.gpa.dupe(u8, t.slice(range.start, range.end));
+        if (!ed.visual.line and t.lineOf(range.start) == t.lineOf(range.end -| 1)) find = try ed.gpa.dupe(u8, t.slice(range.start, range.end));
         code_motion.exitVisual(ed);
     }
     try open(ed, find, project_ops.projectRoot(ed), false);
@@ -90,7 +90,7 @@ pub fn cancelReplace(ed: *Editor) void {
     defer r.destroy();
     if (!r.from_grep) return;
     ed.next_picker_root = ed.replace_root;
-    ed.openPicker(.grep, r.find.items()) catch {};
+    ed.openPicker(.grep, r.find.items()) catch |err| ed.failed("go back to the search", err);
 }
 
 /// `<CR>`: from what to find, on to the replacement; there, replaces every

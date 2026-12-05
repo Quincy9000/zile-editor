@@ -3,9 +3,9 @@
 const std = @import("std");
 const Buffer = @import("../core/Buffer.zig");
 const motions = @import("../core/motions.zig");
-const operators = @import("../operators.zig");
-const sql = @import("../sql.zig");
-const textops = @import("../textops.zig");
+const operators = @import("../editing/operators.zig");
+const sql = @import("../sql/sql.zig");
+const textops = @import("../editing/textops.zig");
 const window_ops = @import("window_ops.zig");
 const Editor = @import("../Editor.zig");
 const row_model = @import("row_model.zig");
@@ -202,7 +202,7 @@ pub fn wraps(ed: *const Editor) bool {
 /// line per row, the columns lined up. Being text, vim does the rest:
 /// `V` and `j` take rows, Ctrl-v a column, `/` finds, `y` yanks.
 pub fn openSqlTable(ed: *Editor) !void {
-    const r = ed.sql_results orelse return ed.setMessage(.info, "no SQL has run yet (Ctrl-Enter in a SQL file)", .{});
+    const r = ed.db.results orelse return ed.setMessage(.info, "no SQL has run yet (Ctrl-Enter in a SQL file)", .{});
     if (!r.done.load(.acquire) or r.columns.len == 0) return ed.setMessage(.info, "no rows to show", .{});
     const table = try sql.tableText(ed.gpa, r.columns, r.rows);
     defer ed.gpa.free(table);

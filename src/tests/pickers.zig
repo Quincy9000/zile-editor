@@ -11,7 +11,6 @@ const testEditor = support.testEditor;
 const expectText = support.expectText;
 const settlePicker = support.settlePicker;
 
-
 test "leader menu: rows keep their keys; a selection survives the menus" {
     var ed = try testEditor("hello world");
     defer ed.deinit();
@@ -350,18 +349,18 @@ test "notifications: toasts expire, progress updates in place, history keeps bot
 test "themes: moving previews, Esc goes back, Enter keeps" {
     var ed = try testEditor("");
     defer ed.deinit();
-    ed.theme_names = &.{ "one", "two", "three" };
+    ed.theme.names = &.{ "one", "two", "three" };
     try ed.feed("<cmd:pick_theme>");
     settlePicker(&ed);
     try ed.feed("j");
     settlePicker(&ed);
-    try testing.expectEqual(1, ed.theme_index);
+    try testing.expectEqual(1, ed.theme.index);
     try ed.feed("<Esc>");
-    try testing.expectEqual(0, ed.theme_index);
+    try testing.expectEqual(0, ed.theme.index);
     try ed.feed("<cmd:pick_theme>");
     settlePicker(&ed);
     try ed.feed("jj<CR>");
-    try testing.expectEqual(2, ed.theme_index);
+    try testing.expectEqual(2, ed.theme.index);
 }
 
 test "colour wheel: SPC l c edits the colour at the cursor; Enter writes, Esc leaves it, one undo" {
@@ -554,8 +553,8 @@ test "pickers: Tab goes through the scopes, as Ctrl-t does" {
 test "buffers: X closes them all, but those with unsaved changes" {
     var ed = try testEditor("");
     defer ed.deinit();
-    try ed.openFile("src/pairs.zig");
-    try ed.openFile("src/format.zig");
+    try ed.openFile("src/editing/pairs.zig");
+    try ed.openFile("src/editing/format.zig");
     try ed.feed("<cmd:new_buffer>iunsaved<Esc>");
     try testing.expectEqual(3, ed.buffers.items.len);
     try ed.feed("<Space>b");
@@ -587,7 +586,7 @@ test "SPC x is the project's errors and warnings" {
 test "the errors list has what zile's own Zig check found, not only the server's" {
     var ed = try testEditor("");
     defer ed.deinit();
-    try ed.openFile("src/pairs.zig");
+    try ed.openFile("src/editing/pairs.zig");
     const Diagnostic = @import("../lsp/Lsp.zig").Diagnostic;
     const diags = try ed.gpa.alloc(Diagnostic, 2);
     diags[0] = .{ .line = 2, .col = 4, .end_line = 2, .end_col = 5, .severity = .err, .message = try ed.gpa.dupe(u8, "expected type 'u8'") };
@@ -596,7 +595,7 @@ test "the errors list has what zile's own Zig check found, not only the server's
     try ed.feed("<Space>x");
     settlePicker(&ed);
     try testing.expectEqual(2, ed.picker.?.rowCount());
-    try testing.expectEqualStrings("src/pairs.zig:10:1", ed.picker.?.itemAt(1).?.detail);
+    try testing.expectEqualStrings("src/editing/pairs.zig:10:1", ed.picker.?.itemAt(1).?.detail);
     try ed.feed("<Esc>");
 }
 
@@ -622,7 +621,7 @@ const Frame = struct {
         gfx.grid = &f.grid;
         defer gfx.grid = null;
         var font = @import("../ui/Font.zig").cells();
-        const theme = @import("../ui/Theme.zig").get(ed.theme_index);
+        const theme = @import("../ui/Theme.zig").get(ed.theme.index);
         render.draw(ed, &font, theme, render.prepare(ed, &font, @intFromFloat(100 * Grid.cell_w), @intFromFloat(40 * Grid.cell_h)));
     }
 
@@ -701,15 +700,15 @@ test "mouse: the wheel goes through the SQL results, a picker's rows, and scroll
     const row = [_][]const u8{"v"};
     const rows: [20][]const []const u8 = @splat(&row);
     const columns = [_][]const u8{"name"};
-    ed.grid = try @import("../ResultGrid.zig").init(ed.gpa, &columns, &rows);
+    ed.db.grid = try @import("../sql/ResultGrid.zig").init(ed.gpa, &columns, &rows);
     try frame.draw(&ed);
     const g = hits.findScroll(.grid).?;
     try testing.expect(picker_ops.wheel(&ed, g[0], g[1], 3));
-    try testing.expectEqual(3, ed.grid.?.row);
+    try testing.expectEqual(3, ed.db.grid.?.row);
     try testing.expect(picker_ops.wheel(&ed, 1, 1, -3)); // (outside it, too)
-    try testing.expectEqual(0, ed.grid.?.row);
+    try testing.expectEqual(0, ed.db.grid.?.row);
     try testing.expect(picker_ops.wheel(&ed, 1, 1, -3)); // (not above the first)
-    try testing.expectEqual(0, ed.grid.?.row);
+    try testing.expectEqual(0, ed.db.grid.?.row);
     @import("../editor/sql_ops.zig").closeGrid(&ed);
     // A picker's rows: down one a notch.
     try ed.feed("<Space>fc");

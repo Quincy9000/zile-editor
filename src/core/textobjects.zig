@@ -852,17 +852,8 @@ fn valueItem(t: *const Text, open: ?usize, at: usize, line_comment: []const u8) 
             item.code_end = @min(i + 1, len);
             continue;
         }
-        // Comments, and Zig's `\\` lines: to the end of the line.
-        if ((line_comment.len > 0 and startsAt(t, i, line_comment)) or startsAt(t, i, "\\\\")) {
-            const nl = t.lineEnd(t.lineOf(i));
-            if (nl <= i) continue;
-            i = nl - 1;
-            continue;
-        }
-        if (startsAt(t, i, "/*")) {
-            var e = i + 2;
-            while (e + 1 < len and !(t.byteAt(e) == '*' and t.byteAt(e + 1) == '/')) e += 1;
-            i = @min(e + 1, len - 1);
+        if (commentAt(t, i, line_comment)) |last| {
+            i = last;
             continue;
         }
         const separator = depth == 0 and (b == ',' or b == ';' or
@@ -900,24 +891,9 @@ fn valueItem(t: *const Text, open: ?usize, at: usize, line_comment: []const u8) 
         } else if (listBracket(t, i, 1)) {
             depth -= 1;
         } else if (depth == 0 and b == '=' and item.op == null) {
-            const next: u8 = if (i + 1 < len) t.byteAt(i + 1) else 0;
-            const prev: u8 = if (i > item.start) t.byteAt(i - 1) else 0;
-            if (next == '=') {
-                // `==`, `===`: a comparison.
-                while (i + 1 < len and t.byteAt(i + 1) == '=') i += 1;
-                continue;
-            }
-            if (next == '>') {
-                item.op = .{ .start = i, .end = i + 2 };
-                i += 1;
-                continue;
-            }
-            if (prev == '!' or prev == '=') continue;
-            // `<=`, `>=` compare; `<<=`, `>>=` assign.
-            if ((prev == '<' or prev == '>') and !(i >= item.start + 2 and t.byteAt(i - 2) == prev)) continue;
-            var s = i;
-            while (s > item.start and std.mem.indexOfScalar(u8, "+-*/%|&^:<>~?", t.byteAt(s - 1)) != null) s -= 1;
-            item.op = .{ .start = s, .end = i + 1 };
+            const eq = equalsAt(t, item.start, i);
+            item.op = eq.op;
+            i = eq.last;
         } else if (depth == 0 and b == ':' and colon == null) {
             const next: u8 = if (i + 1 < len) t.byteAt(i + 1) else 0;
             const prev: u8 = if (i > item.start) t.byteAt(i - 1) else 0;
@@ -934,6 +910,44 @@ fn valueItem(t: *const Text, open: ?usize, at: usize, line_comment: []const u8) 
     item.op = item.op orelse colon;
     item.may_leave = false;
     return item;
+}
+
+/// The last byte of the comment starting at `i` (a line comment, Zig's
+/// `\\` lines, `/* */`), else null when none starts there.
+fn commentAt(t: *const Text, i: usize, line_comment: []const u8) ?usize {
+    const len = t.len();
+    if ((line_comment.len > 0 and startsAt(t, i, line_comment)) or startsAt(t, i, "\\\\")) {
+        const nl = t.lineEnd(t.lineOf(i));
+        return if (nl <= i) i else nl - 1;
+    }
+    if (startsAt(t, i, "/*")) {
+        var e = i + 2;
+        while (e + 1 < len and !(t.byteAt(e) == '*' and t.byteAt(e + 1) == '/')) e += 1;
+        return @min(e + 1, len - 1);
+    }
+    return null;
+}
+
+/// The `=` at `i` in an item starting at `start`: the operator it makes (an
+/// assignment like `=`, `+=`, `<<=`, or `=>`), none for a comparison (`==`,
+/// `!=`, `<=`); and the last byte of it to go on after.
+fn equalsAt(t: *const Text, start: usize, i: usize) struct { op: ?ValueOp, last: usize } {
+    const len = t.len();
+    const next: u8 = if (i + 1 < len) t.byteAt(i + 1) else 0;
+    const prev: u8 = if (i > start) t.byteAt(i - 1) else 0;
+    if (next == '=') {
+        // `==`, `===`: a comparison.
+        var last = i;
+        while (last + 1 < len and t.byteAt(last + 1) == '=') last += 1;
+        return .{ .op = null, .last = last };
+    }
+    if (next == '>') return .{ .op = .{ .start = i, .end = i + 2 }, .last = i + 1 };
+    if (prev == '!' or prev == '=') return .{ .op = null, .last = i };
+    // `<=`, `>=` compare; `<<=`, `>>=` assign.
+    if ((prev == '<' or prev == '>') and !(i >= start + 2 and t.byteAt(i - 2) == prev)) return .{ .op = null, .last = i };
+    var s = i;
+    while (s > start and std.mem.indexOfScalar(u8, "+-*/%|&^:<>~?", t.byteAt(s - 1)) != null) s -= 1;
+    return .{ .op = .{ .start = s, .end = i + 1 }, .last = i };
 }
 
 fn startsAt(t: *const Text, i: usize, s: []const u8) bool {

@@ -3,12 +3,40 @@
 const std = @import("std");
 const Buffer = @import("../core/Buffer.zig");
 const motions = @import("../core/motions.zig");
+const Project = @import("../core/Project.zig");
 const Editor = @import("../Editor.zig");
 const row_model = @import("row_model.zig");
 const state_files = @import("state_files.zig");
-const Mark = Editor.Mark;
 
 pub const max_jumps = 100;
+
+/// A place in the jumplist. `buffer` is null once that buffer is closed;
+/// `path` (owned) reopens it.
+pub const Jump = struct {
+    buffer: ?*Buffer,
+    path: ?[]u8,
+    pos: usize,
+    /// Its file's project: whose `.zilehistory` keeps it.
+    project: ?*const Project = null,
+};
+
+/// A mark (`m{letter}`): lower-case ones belong to their buffer, upper-case
+/// ones are global and remember their file. `path` is owned.
+pub const Mark = struct {
+    /// The key it was set under with `m` (0: Space, no name).
+    name: u21,
+    buffer: ?*Buffer,
+    path: ?[]u8,
+    pos: usize,
+    /// Its file's project: whose `.zilehistory` keeps it.
+    project: ?*const Project = null,
+
+    /// Its name as text (a diamond without one).
+    pub fn shown(m: Mark, buf: *[4]u8) []const u8 {
+        const n = std.unicode.utf8Encode(if (m.name != 0) m.name else 0x25c6, buf) catch return "?";
+        return buf[0..n];
+    }
+};
 
 /// Records the cursor's place before a jump.
 pub fn pushJump(ed: *Editor) void {
@@ -16,7 +44,7 @@ pub fn pushJump(ed: *Editor) void {
 }
 
 pub fn pushJumpAt(ed: *Editor, pos: usize) void {
-    if (ed.replaying) return;
+    if (ed.multi.replaying) return;
     const b = ed.buffer;
     const t = ed.text();
     const p = @min(pos, t.len());
