@@ -301,6 +301,14 @@ pub fn itemActions(kind: Kind) []const Action {
     };
 }
 
+/// The list was filled again after "x again closes it": on the row that is
+/// about, wherever it is now, for the second press.
+pub fn selectAsked(ed: *Editor) void {
+    const p = ed.picker orelse return;
+    const again = ed.message.again orelse return;
+    if (again.buffer) |b| p.want_id = files.OpenRows.idOf(ed, b);
+}
+
 /// Menus: each row's key runs it (shown beside it); `row_keys[id]`.
 pub fn rowKeys(kind: Kind) []const u8 {
     return switch (kind) {

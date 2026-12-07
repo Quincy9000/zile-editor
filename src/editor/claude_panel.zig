@@ -158,6 +158,14 @@ pub fn closeProposal(ed: *Editor, b: *Buffer, path: []const u8) void {
     ed.killBuffer(b) catch |err| ed.failed("close the proposal", err);
 }
 
+/// `b` is being closed (`x` in the buffers, not Enter / Esc on it): if it
+/// shows a proposal, that is dropped, and Claude told so (it waits for the
+/// answer).
+pub fn bufferClosed(ed: *Editor, b: *Buffer) void {
+    if (ed.claude) |c| c.bufferClosed(b);
+    if (ed.inline_edit.proposal == b) ed.inline_edit.proposal = null;
+}
+
 /// The open buffer for `path` (absolute or relative), if any.
 pub fn bufferForPath(ed: *Editor, path: []const u8) ?*Buffer {
     const norm = ed.normalizePath(path) catch return null;

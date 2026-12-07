@@ -1225,9 +1225,11 @@ fn activate(ed: *Editor, b: *Buffer) void {
 pub fn killBuffer(ed: *Editor, b: *Buffer) !void {
     if (ed.side.window) |f| if (f.buffer == b or (f == ed.window and ed.buffer == b)) side_float.close(ed);
     if (b.modified) {
-        ed.setMessage(.err, "\"{s}\" has unsaved changes: SPC s to save it first", .{b.displayName()});
+        ed.setMessage(.err, "\"{s}\" has unsaved changes: SPC s saves it, SPC q x closes it without saving", .{b.displayName()});
         return;
     }
+    ed.dropCloseAgain();
+    claude_panel.bufferClosed(ed, b);
     lsp_ops.lspCloseBuffer(ed, b);
     blame.dropBlame(ed, b);
     if (ed.exchange_mark) |m| if (m.buffer == b) {
@@ -1261,6 +1263,12 @@ pub fn killBuffer(ed: *Editor, b: *Buffer) !void {
     ed.gpa.destroy(b);
 }
 
+/// Closes `b`, its unsaved changes lost.
+pub fn discardBuffer(ed: *Editor, b: *Buffer) !void {
+    b.modified = false;
+    try ed.killBuffer(b);
+}
+
 // ---------------------------------------------------------------------------
 // Picker
 
@@ -1285,6 +1293,7 @@ pub fn openPicker(ed: *Editor, kind: Picker.Kind, query: []const u8) !void {
 
 pub fn setMessage(ed: *Editor, kind: Message.Kind, comptime fmt: []const u8, args: anytype) void {
     ed.message.kind = kind;
+    ed.message.again = null;
     const s = std.fmt.bufPrint(&ed.message.buf, fmt, args) catch blk: {
         const ellipsis = "...";
         @memcpy(ed.message.buf[ed.message.buf.len - ellipsis.len ..], ellipsis);
@@ -1302,6 +1311,13 @@ pub fn failed(ed: *Editor, what: []const u8, err: anyerror) void {
 
 pub fn clearMessage(ed: *Editor) void {
     ed.message.len = 0;
+    ed.message.again = null;
+}
+
+/// "x again closes it" no longer holds (another row, the list closed): the
+/// message goes, and the key asks afresh.
+pub fn dropCloseAgain(ed: *Editor) void {
+    if (ed.message.again != null) ed.clearMessage();
 }
 
 /// Keeps a message for the history (`SPC f n`); repeats aren't kept twice.

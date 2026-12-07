@@ -137,6 +137,21 @@ test "claude: lock file, handshake, selection, mentions, openDiff accepted" {
     const rejected = try cli.expect(&ed, "\"id\":4");
     defer gpa.free(rejected);
     try testing.expect(std.mem.indexOf(u8, rejected, "DIFF_REJECTED") != null);
+
+    // So does one closed as a buffer, changed by hand or not.
+    const call3 = try std.mem.replaceOwned(u8, gpa, call, "\"id\":3", "\"id\":5");
+    defer gpa.free(call3);
+    cli.send(call3);
+    for (0..200) |_| {
+        ed.tick();
+        if (c.diffs.items.len > 0) break;
+        io.sleep(.fromMilliseconds(5), .awake) catch {};
+    }
+    try ed.feed("x<Space>qx");
+    try testing.expectEqual(0, c.diffs.items.len);
+    const closed = try cli.expect(&ed, "\"id\":5");
+    defer gpa.free(closed);
+    try testing.expect(std.mem.indexOf(u8, closed, "DIFF_REJECTED") != null);
 }
 
 test "SPC q q with the Claude panel: the last code window hides the panel first" {

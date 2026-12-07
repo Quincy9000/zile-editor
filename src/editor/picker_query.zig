@@ -225,6 +225,7 @@ pub fn runPickerAction(ed: *Editor, p: *Picker, a: *const sources.Action) !void 
     if (a.stay) {
         try a.run(ed, item);
         if (ed.picker == p and !a.keep_rows) try p.refill();
+        sources.selectAsked(ed);
         return;
     }
     closePicker(ed);
@@ -302,6 +303,7 @@ pub fn optionState(ed: *const Editor, name: []const u8) ?bool {
 
 pub fn closePicker(ed: *Editor) void {
     const p = ed.picker orelse return;
+    ed.dropCloseAgain();
     // Closing without picking cancels a split waiting for a file.
     ed.deferred_target = null;
     // `SPC '` resumes a picker you searched in, not a menu on the way to it.

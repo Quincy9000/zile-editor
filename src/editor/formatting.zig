@@ -199,7 +199,7 @@ pub fn killOtherBuffers(ed: *Editor) !void {
             i += 1;
         } else try ed.killBuffer(b);
     }
-    if (kept > 0) ed.setMessage(.info, "kept {d} buffer(s) with unsaved changes", .{kept}) else ed.setMessage(.info, "killed other buffers", .{});
+    if (kept > 0) ed.setMessage(.info, "kept {d} buffer(s) with unsaved changes (SPC b: x twice closes one without saving)", .{kept}) else ed.setMessage(.info, "killed other buffers", .{});
 }
 
 /// `SPC b a`: saves every modified buffer that has a file.

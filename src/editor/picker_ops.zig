@@ -29,19 +29,11 @@ pub const OpenTarget = enum {
     }
 };
 
-/// `x` / `dd` in the buffer picker: closes the selected buffer, staying in
-/// the list.
+/// `dd` in the buffer picker: its `x` (closes the selected buffer, staying
+/// in the list).
 pub fn pickerKillBuffer(ed: *Editor) !void {
     const p = ed.picker orelse return;
-    if (p.kind != .buffers) return;
-    p.sync();
-    const item = p.itemAt(p.selected) orelse return;
-    if (item.id >= ed.buffers.items.len) return;
-    const b = ed.buffers.items[item.id];
-    if (b.modified) return ed.setMessage(.err, "\"{s}\" has unsaved changes: save it first", .{b.displayName()});
-    try ed.killBuffer(b);
-    try p.restart(null);
-    ed.mode = .picker_normal;
+    for (sources.itemActions(p.kind)) |*a| if (a.key == 'x') return picker_query.runPickerAction(ed, p, a);
 }
 
 /// Accepts the selected row: closes the picker, then acts on the choice
@@ -140,6 +132,7 @@ pub fn runPendingAction(ed: *Editor, i: usize) !void {
         try a.run(ed, item);
         try ed.openPicker(origin, query);
         if (ed.picker) |np| np.selected = 0;
+        sources.selectAsked(ed);
         if (!sources.startsNormal(ed, origin)) ed.mode = .picker_normal;
         return;
     }

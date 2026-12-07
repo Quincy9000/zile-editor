@@ -86,7 +86,7 @@ pub const Leader = Menu("Leader", &.{
     .{ .key = '\'', .label = "Resume the last picker", .command = "resume_picker", .icon = ic(0xF1DA, grey) },
     .{ .key = ',', .label = "Last jump (again: back)", .command = "jump_toggle", .icon = ic(0xF0E2, cyan) },
     .{ .key = 's', .label = "Save", .command = "save_file", .icon = ic(0xF0C7, green) },
-    .{ .key = 'q', .label = "Quit (q smart, s save all, k kill all)", .command = "close_menu", .icon = ic(0xF011, red) },
+    .{ .key = 'q', .label = "Quit (q smart, x buffer, s save all, k kill)", .command = "close_menu", .icon = ic(0xF011, red) },
 });
 
 /// `SPC p`.
@@ -99,6 +99,7 @@ pub const ProjectsMenu = Menu("Projects", &.{
 /// `SPC q`.
 pub const CloseMenu = Menu("Quit", &.{
     .{ .key = 'q', .label = "Smart quit (window, else buffer, else zile)", .command = "smart_close", .icon = ic(0xF0EB, yellow) },
+    .{ .key = 'x', .label = "Close this buffer (unsaved changes are lost)", .command = "kill_buffer_without_saving", .icon = ic(0xF00D, orange) },
     .{ .key = 's', .label = "Save all and quit", .command = "save_and_quit", .icon = ic(0xF0C7, green) },
     .{ .key = 'k', .label = "Kill all and quit (unsaved changes are lost)", .command = "quit_without_saving", .icon = ic(0xF068C, red) },
 });

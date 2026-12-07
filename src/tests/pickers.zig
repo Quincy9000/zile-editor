@@ -573,6 +573,142 @@ test "buffers: X closes them all, but those with unsaved changes" {
     try testing.expectEqual(null, ed.buffers.items[0].path);
 }
 
+test "buffers: x again closes one with unsaved changes; another row or key asks afresh" {
+    var ed = try testEditor("");
+    defer ed.deinit();
+    try ed.openFile("src/editing/pairs.zig");
+    try ed.feed("<cmd:new_buffer>iunsaved<Esc><cmd:last_buffer>");
+    try testing.expectEqual(2, ed.buffers.items.len);
+    try ed.feed("<Space>b");
+    settlePicker(&ed);
+    try ed.feed("x"); // the other buffer, the unsaved one: asks
+    try testing.expectEqual(2, ed.buffers.items.len);
+    try testing.expect(std.mem.indexOf(u8, ed.message.text(), "x again") != null);
+    settlePicker(&ed);
+    // Away and back: what it said is gone, so it asks again.
+    try ed.feed("j");
+    try testing.expectEqual(0, ed.message.len);
+    try ed.feed("kx");
+    try testing.expectEqual(2, ed.buffers.items.len);
+    // So does leaving the list.
+    try ed.feed("q");
+    try testing.expectEqual(0, ed.message.len);
+    try ed.feed("<Space>b");
+    settlePicker(&ed);
+    try ed.feed("x");
+    try testing.expectEqual(2, ed.buffers.items.len);
+    settlePicker(&ed);
+    try ed.feed("x"); // again: closed, the list stays
+    settlePicker(&ed);
+    try testing.expectEqual(1, ed.buffers.items.len);
+    try testing.expectEqualStrings("src/editing/pairs.zig", ed.buffers.items[0].path.?);
+    try testing.expectEqual(.buffers, ed.picker.?.kind);
+}
+
+test "buffers: dd closes like x; C-x while typing; the S-Tab menu's close asks on its row" {
+    var ed = try testEditor("");
+    defer ed.deinit();
+    try ed.openFile("src/editing/pairs.zig");
+    try ed.openFile("src/editing/format.zig");
+    try ed.feed("<Space>b");
+    settlePicker(&ed);
+    try ed.feed("dd"); // nothing unsaved: closed at once
+    settlePicker(&ed);
+    try testing.expectEqual(1, ed.buffers.items.len);
+    try ed.feed("q<cmd:new_buffer>iunsaved<Esc>");
+    try ed.feed("<Space>b");
+    settlePicker(&ed);
+    try ed.feed("jdd"); // the one we're in is last
+    try testing.expectEqual(2, ed.buffers.items.len);
+    try ed.feed("dd");
+    settlePicker(&ed);
+    try testing.expectEqual(1, ed.buffers.items.len);
+
+    try ed.feed("q<cmd:new_buffer>iunsaved<Esc><Space>b");
+    settlePicker(&ed);
+    try ed.feed("ji<C-x>");
+    try testing.expect(std.mem.indexOf(u8, ed.message.text(), "C-x again") != null);
+    try ed.feed("<C-x>");
+    settlePicker(&ed);
+    try testing.expectEqual(1, ed.buffers.items.len);
+
+    try ed.feed("<Esc>q<cmd:new_buffer>iunsaved<Esc><Space>b");
+    settlePicker(&ed);
+    try ed.feed("j<S-Tab>x");
+    settlePicker(&ed);
+    try testing.expectEqual(2, ed.buffers.items.len);
+    try testing.expectEqual(.buffers, ed.picker.?.kind);
+    try ed.feed("x"); // the list is back, on the row it asked about
+    settlePicker(&ed);
+    try testing.expectEqual(1, ed.buffers.items.len);
+    try testing.expectEqualStrings("src/editing/format.zig", ed.buffers.items[0].path.?);
+}
+
+test "buffers: o and X again close the unsaved ones too" {
+    var ed = try testEditor("");
+    defer ed.deinit();
+    try ed.openFile("src/editing/pairs.zig");
+    try ed.feed("<cmd:new_buffer>iunsaved<Esc>");
+    try ed.openFile("src/editing/format.zig");
+    try ed.openFile("src/editing/emmet.zig");
+    // Rows: format, unsaved, pairs, emmet (where we are).
+    try ed.feed("<Space>b");
+    settlePicker(&ed);
+    try ed.feed("jjo"); // all but pairs
+    settlePicker(&ed);
+    try testing.expectEqual(2, ed.buffers.items.len); // and the unsaved one
+    try testing.expect(std.mem.indexOf(u8, ed.message.text(), "o again") != null);
+    try ed.feed("o"); // still on pairs, though rows above it went
+    settlePicker(&ed);
+    try testing.expectEqual(1, ed.buffers.items.len);
+    try testing.expectEqualStrings("src/editing/pairs.zig", ed.buffers.items[0].path.?);
+
+    try ed.feed("q<cmd:new_buffer><cmd:last_buffer><Space>b");
+    settlePicker(&ed);
+    try ed.feed("jo"); // an empty one goes as well
+    settlePicker(&ed);
+    try testing.expectEqual(1, ed.buffers.items.len);
+
+    try ed.feed("q<cmd:new_buffer>iunsaved<Esc><Space>bX");
+    settlePicker(&ed);
+    try testing.expectEqual(1, ed.buffers.items.len);
+    try testing.expect(ed.buffers.items[0].modified);
+    try ed.feed("X");
+    settlePicker(&ed);
+    try testing.expectEqual(1, ed.buffers.items.len);
+    try testing.expect(!ed.buffers.items[0].modified);
+    try testing.expectEqual(0, ed.buffers.items[0].text.len());
+}
+
+test "SPC q x closes this buffer without saving; the file on disk is left alone" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "one\n" });
+    var dir_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const a = try std.fmt.allocPrint(gpa, "{s}/a.txt", .{dir_buf[0..try tmp.dir.realPath(io, &dir_buf)]});
+    defer gpa.free(a);
+    var ed = try testEditor("other");
+    defer ed.deinit();
+    ed.options.autosave = false;
+    try ed.openFile(a);
+    try ed.feed("x<cmd:kill_buffer>"); // refuses, and says how
+    try testing.expectEqual(2, ed.buffers.items.len);
+    try testing.expect(std.mem.indexOf(u8, ed.message.text(), "SPC q x") != null);
+    try ed.feed("<Space>qx");
+    try testing.expectEqual(1, ed.buffers.items.len);
+    try testing.expect(!ed.should_quit);
+    const left = try tmp.dir.readFileAlloc(io, "a.txt", gpa, .limited(64));
+    defer gpa.free(left);
+    try testing.expectEqualStrings("one\n", left);
+    // The last one: an empty buffer is what is left.
+    try ed.feed("x<Space>qx");
+    try testing.expectEqual(1, ed.buffers.items.len);
+    try expectText(&ed, "");
+    try testing.expect(!ed.buffer.modified);
+}
+
 test "SPC x is the project's errors and warnings" {
     var ed = try testEditor("code");
     defer ed.deinit();

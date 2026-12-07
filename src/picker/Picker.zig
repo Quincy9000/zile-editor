@@ -191,6 +191,7 @@ fn applyWantSelect(p: *Picker) void {
 
 /// Switches source if the prefix changed and sends the query to the engine.
 pub fn queryChanged(p: *Picker) !void {
+    p.ed.dropCloseAgain();
     const k = p.kindForQuery();
     if (k != p.kind or sources.queryDriven(k, p.ed.io)) {
         // A new engine: for another source, or because the source itself
@@ -325,7 +326,13 @@ pub fn move(p: *Picker, delta: isize) void {
     const rows = p.rowCount();
     if (rows == 0) return;
     const n: isize = @intCast(rows);
-    p.selected = @intCast(@mod(@as(isize, @intCast(p.selected)) + delta, n));
+    p.goTo(@intCast(@mod(@as(isize, @intCast(p.selected)) + delta, n)));
+}
+
+/// The user goes to `row`.
+pub fn goTo(p: *Picker, row: usize) void {
+    if (row != p.selected) p.ed.dropCloseAgain();
+    p.selected = row;
 }
 
 /// Moves by `delta` without wrapping (page up/down).
@@ -333,7 +340,7 @@ pub fn moveClamped(p: *Picker, delta: isize) void {
     const rows = p.rowCount();
     if (rows == 0) return;
     const max: isize = @intCast(rows - 1);
-    p.selected = @intCast(std.math.clamp(@as(isize, @intCast(p.selected)) + delta, 0, max));
+    p.goTo(@intCast(std.math.clamp(@as(isize, @intCast(p.selected)) + delta, 0, max)));
 }
 
 pub fn scrollPreview(p: *Picker, by: isize) void {

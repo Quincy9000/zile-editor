@@ -47,7 +47,7 @@ pub fn press(ed: *Editor, x: f32, y: f32, clicks: u8) Press {
             const p = ed.picker orelse return .taken;
             p.sync();
             if (row >= p.rowCount()) return .taken;
-            p.selected = row;
+            p.goTo(row);
             // A menu's row runs on one click; a list's opens on two.
             if (clicks >= 2 or sources.rowKeys(p.kind).len > 0) ed.handleKey(enter);
         },

@@ -33,6 +33,7 @@ pub const commands = [_]Command{
     .{ .name = "find_file", .doc = "Files (the project's folder; type to search below it)", .run = findFile },
     .{ .name = "switch_buffer", .doc = "Switch buffer", .run = openPicker(.buffers) },
     .{ .name = "kill_buffer", .doc = "Kill buffer", .run = killBuffer },
+    .{ .name = "kill_buffer_without_saving", .doc = "Kill buffer without saving", .run = killBufferWithoutSaving, .once = true },
     .{ .name = "next_buffer", .doc = "Next buffer", .run = cycleBuffer(1), .jump = true },
     .{ .name = "previous_buffer", .doc = "Previous buffer", .run = cycleBuffer(-1), .jump = true },
     .{ .name = "switch_project", .doc = "Switch project", .run = openPicker(.projects), .once = true },
@@ -225,6 +226,18 @@ pub fn quitWithoutSaving(c: Context) !void {
 
 fn killBuffer(c: Context) !void {
     try c.ed.killBuffer(c.ed.buffer);
+}
+
+/// `SPC q x`: closes the current buffer, its unsaved changes lost.
+fn killBufferWithoutSaving(c: Context) !void {
+    const ed = c.ed;
+    // (The file under a terminal isn't what is being looked at.)
+    if (ed.window.term != null) return ed.setMessage(.info, "this is a terminal: SPC q q closes it", .{});
+    const unsaved = ed.buffer.modified;
+    const name = try ed.gpa.dupe(u8, ed.buffer.displayName());
+    defer ed.gpa.free(name);
+    try ed.discardBuffer(ed.buffer);
+    ed.setMessage(.info, "closed \"{s}\"{s}", .{ name, if (unsaved) " without saving" else "" });
 }
 
 fn cycleBuffer(comptime delta: isize) Handler {

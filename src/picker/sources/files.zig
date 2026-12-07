@@ -18,6 +18,7 @@ const Preview = sources.Preview;
 const StartMode = sources.StartMode;
 const command = sources.command;
 
+const CloseAgain = @import("../../editor/notifications.zig").CloseAgain;
 const Browse = @import("browse.zig").Browse;
 
 const haveRg = @import("search.zig").haveRg;
@@ -363,8 +364,12 @@ pub const Buffers = struct {
 /// Rows for open buffers, shared by Files (where they come first) and
 /// Buffers: their id is `flag | buffer index`, so a row knows whether it is
 /// an open buffer or just a file.
-const OpenRows = struct {
+pub const OpenRows = struct {
     const flag: u32 = 1 << 31;
+
+    pub fn idOf(ed: *Editor, b: *@import("../../core/Buffer.zig")) u32 {
+        return flag | @as(u32, @intCast(formatting.bufferIndex(ed, b)));
+    }
 
     fn isOpen(item: Item) bool {
         return item.id & flag != 0;
@@ -402,7 +407,7 @@ const OpenRows = struct {
             }
         };
         const detail: []const u8 = if (b == ed.buffer) "here" else if (b.modified) "[+]" else "";
-        try items.append(.{ .text = text, .detail = detail, .id = flag | @as(u32, @intCast(formatting.bufferIndex(ed, b))) });
+        try items.append(.{ .text = text, .detail = detail, .id = idOf(ed, b) });
     }
 
     fn bufferOf(ed: *Editor, item: ?Item) ?*@import("../../core/Buffer.zig") {
@@ -452,25 +457,46 @@ const OpenRows = struct {
         }.run;
     }
 
+    /// Whether the key was pressed for `what` just before, and said that
+    /// again closes what isn't saved.
+    fn askedBefore(ed: *Editor, what: CloseAgain) bool {
+        return std.meta.eql(ed.message.again, what);
+    }
+
+    /// `x`: closes the row's buffer; one with unsaved changes the second
+    /// time.
     fn close(ed: *Editor, item: ?Item) anyerror!void {
         const b = bufferOf(ed, item) orelse return ed.setMessage(.info, "not open", .{});
-        if (b.modified) return ed.setMessage(.err, "\"{s}\" has unsaved changes: save it first (s)", .{b.displayName()});
-        try ed.killBuffer(b);
-    }
-
-    fn closeOthers(ed: *Editor, item: ?Item) anyerror!void {
-        const keep = bufferOf(ed, item);
-        var i = ed.buffers.items.len;
-        while (i > 0) {
-            i -= 1;
-            const b = ed.buffers.items[i];
-            if (b != keep and !b.modified) try ed.killBuffer(b);
+        const this: CloseAgain = .{ .what = .one, .buffer = b };
+        if (!b.modified) return ed.killBuffer(b);
+        if (!askedBefore(ed, this)) {
+            if (ed.mode == .picker)
+                ed.setMessage(.err, "\"{s}\" has unsaved changes: C-x again closes it without saving", .{b.displayName()})
+            else
+                ed.setMessage(.err, "\"{s}\" has unsaved changes: {s} saves it, x again closes it without saving", .{ b.displayName(), if (b.path == null) "w" else "s" });
+            ed.message.again = this;
+            return;
         }
+        const name = try ed.gpa.dupe(u8, b.displayName());
+        defer ed.gpa.free(name);
+        try ed.discardBuffer(b);
+        ed.setMessage(.info, "closed \"{s}\" without saving", .{name});
     }
 
-    /// `X`: every buffer closed, but those with unsaved changes (an empty
-    /// one is left when all have gone).
+    /// `o`: every buffer but the row's.
+    fn closeOthers(ed: *Editor, item: ?Item) anyerror!void {
+        try closeMany(ed, .{ .what = .others, .buffer = bufferOf(ed, item) }, "o");
+    }
+
+    /// `X`: every buffer (an empty one is left when all have gone).
     fn closeAll(ed: *Editor, _: ?Item) anyerror!void {
+        try closeMany(ed, .{ .what = .all }, "X");
+    }
+
+    /// Closes every buffer but `which.buffer`; those with unsaved changes
+    /// when `key` is pressed a second time.
+    fn closeMany(ed: *Editor, which: CloseAgain, key: []const u8) !void {
+        const again = askedBefore(ed, which);
         var closed: usize = 0;
         var kept: usize = 0;
         // (Closing the last one leaves a new empty buffer: once round only.)
@@ -479,18 +505,19 @@ const OpenRows = struct {
             i -= 1;
             if (i >= ed.buffers.items.len) continue;
             const b = ed.buffers.items[i];
-            if (b.modified) {
+            if (b == which.buffer) continue;
+            if (b.modified and !again) {
                 kept += 1;
                 continue;
             }
-            if (b.path == null and b.label == null and b.text.len() == 0) continue; // already the empty one
-            try ed.killBuffer(b);
+            // Already the empty one that is left.
+            if (ed.buffers.items.len == 1 and !b.modified and b.path == null and b.label == null and b.text.len() == 0) continue;
+            try ed.discardBuffer(b);
             closed += 1;
         }
-        if (kept > 0)
-            ed.setMessage(.info, "closed {d}; {d} with unsaved changes kept (S saves all)", .{ closed, kept })
-        else
-            ed.setMessage(.info, "closed {d} buffer{s}", .{ closed, if (closed == 1) "" else "s" });
+        if (kept == 0) return ed.setMessage(.info, "closed {d} buffer{s}", .{ closed, if (closed == 1) "" else "s" });
+        ed.setMessage(.info, "closed {d}; {d} with unsaved changes kept (S saves all, {s} again closes without saving)", .{ closed, kept, key });
+        ed.message.again = which;
     }
 
     fn save(ed: *Editor, item: ?Item) anyerror!void {

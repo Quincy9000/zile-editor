@@ -445,6 +445,13 @@ fn closeDiff(c: *Claude, ed: *Editor, i: usize, reject_pending: bool) void {
     c.freeDiff(d);
 }
 
+/// `b` is being closed by itself: a proposal showing in it is rejected.
+pub fn bufferClosed(c: *Claude, b: *const Buffer) void {
+    const d = c.diffs.orderedRemove(c.diffFor(b) orelse return);
+    c.replyTexts(d.conn, d.id, &.{"DIFF_REJECTED"});
+    c.freeDiff(d);
+}
+
 fn closeDiffByTab(c: *Claude, ed: *Editor, tab: []const u8, reject_pending: bool) void {
     var i = c.diffs.items.len;
     while (i > 0) {

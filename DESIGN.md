@@ -96,7 +96,7 @@ the row, `/` types to filter.
 |---|---|---|
 | `SPC` | Leader menu | every row below, on its key; `i` filters |
 | `SPC SPC` (and `SPC .`) | Files: the explorer | starts as the project's folder (`SPC .`: the current file's), its entries only; typing searches two ways at once: **here** (the folder's entries and every file below it, the ones you visit most first; instant, ranked by the file name then nearness) and, under a line, **elsewhere** (`files_global`, a second engine run per query: files you opened in other places, then `fd --fixed-strings` over `$HOME`, skipping `.git`, `node_modules`, caches and build output unless `SPC t` turns that off), so `main.zig` shows this project's first and `zshrc` finds `~/.zshrc` from any project; Create is the last row; a folder path typed out (`src/`, `~/code/x`, `/etc`, `../y`) goes there with `/` or Enter, `/` with nothing typed starts at the root, `BS` on nothing goes up; `c` works here (a cd: Files, search, the runner and the terminal start from this folder from now on); `o n r m x yy p` the explorer's file operations; `C-t` scopes: folder · buffers · recent everywhere · whole disk |
-| `SPC b` | Files, open scope | `x` / `C-x` close, `n` new, `s` save, `S` save all, `r` rename / move, `w` save as, `c` copy to, `R` revert, `D` delete the file, `o` close the others, `y` / `Y` copy path |
+| `SPC b` | Files, open scope | `x` / `C-x` close (with unsaved changes: again closes it without saving; `o` and `X` too), `n` new, `s` save, `S` save all, `r` rename / move, `w` save as, `c` copy to, `R` revert, `D` delete the file, `o` close the others, `X` close all, `y` / `Y` copy path |
 | `SPC w` | Windows | rows: the other windows (last used first), the one you're in last (`SPC w Enter` flips back), then `+ New window right… / below…` (pick what it shows in Files; cancel: no window) and `+ New terminal window`; the preview draws the layout (selected window double-lined, yours `*`); `w` (`SPC w w`) back to the previous window and again to toggle, `h j k l` the window that way from yours, keys about where you are act on the window you're in: `v` / `s` split, `z` maximise / back, `b` its buffer, `o` only, `=` equal, `>` `<` `+` `-` grow / shrink (stays open), `t` terminal; keys about a window as a thing act on the selected row: Enter go there, `x` close, `X` swap with yours |
 | `SPC d` | Debug | gdb: see Debugger below |
 | `SPC t` | toggles | every setting with its on / off state; Enter flips it and the list stays; colour scheme, text size |
@@ -107,7 +107,7 @@ the row, `/` types to filter.
 | `SPC c` | Change | find and replace across the project: two fields, live preview, `C-r` regex, `C-b` whole words |
 | `SPC f` | Find (menu) | few pickers, each with its scopes on `C-t`: `f` Files, `b` buffers, `r` recent files, `g` Search (project · this file · todos), `x` Problems (errors · last run · saved list), `j` Places (jumps · marks), `c` Commands (commands · keys), `e` explore, `p` projects, `y` registers, `u` undo history, `n` notifications, `h` start screen, `T` colour scheme, `M` man pages |
 | `SPC p` | Projects | the ones opened before (most recent first, yours last), then every project under the project folders; Enter switches (restoring its session if nothing of it is open, else the Files explorer at its root); `f` files in it, `g` search in it, `l` restore its session, `s` save this session, `x` forget it; `Tab`: into a split |
-| others (Leader rows) | | `.` browse, `;` shell command, `'` resume picker, `,` last jump (again: back), `s` save, `q` quit (`q` smart, `s` save all, `k` kill all); `SPC a` Claude (`a` `i` `w` `/` `m` `e` `p` `u` `r` `y` `n` `x` `c` `t` `s`) |
+| others (Leader rows) | | `.` browse, `;` shell command, `'` resume picker, `,` last jump (again: back), `s` save, `q` quit (`q` smart, `x` this buffer without saving, `s` save all, `k` kill all); `SPC a` Claude (`a` `i` `w` `/` `m` `e` `p` `u` `r` `y` `n` `x` `c` `t` `s`) |
 
 In visual mode `SPC l a` (code actions), `SPC l f` (format the lines) and
 Ctrl-Enter (run the selected SQL) act on the selection.
@@ -177,6 +177,7 @@ The table below is the history of what was built, with its keys in this layout.
 | `SPC g r` / `SPC g n` / `SPC g p` / `SPC g u` | git: restore hunk / next / previous change / reload HEAD | done |
 | `SPC t g` / `SPC t r` / `SPC t d` | toggles: ghost lines / relative numbers / diagnostic messages (fields of `Editor.Options`, one comptime `toggle(field)` command each) | done |
 | `SPC q q` | smart quit: the focused window if there are several code windows (or it is the Claude panel); with one code window left, the Claude panel is hidden first; else the current buffer if there are several (unsaved ones are kept, with a message), else quit (refuses if unsaved) | done |
+| `SPC q x` | close the current buffer, unsaved changes lost (zile stays; a Claude proposal closed this way is rejected) | done |
 | `SPC q s` / `SPC q k`, `QQ` | save all and quit / kill all and quit without saving (`QQ`: the same, no leader; `Qq` still records macro q) | done |
 | `SPC SPC`, `SPC f f` | find file in project (fuzzy, + create) | done |
 | `SPC .`, `SPC f e` | explore files (browser): one folder at a time, starting at the current file's folder. `Enter`/`/` on a folder goes in, `Enter` on a file opens it, `<BS>` on an empty query goes up (selecting where you came from), `~` home, `/` on an empty query the root; a new name offers "Create" | done |
@@ -372,7 +373,7 @@ Everything that lists things is a picker (`SPC f SPC` lists them all).
 | `SPC p p` | also lists projects found under `Options.project_dirs` (three levels deep) |
 | visual `SPC /`, `SPC SPC` | grep / find files for the selection |
 | in `SPC .` (list) | `o` folder, `n` file, `r` rename, `m` move, `x` / `dd` delete (asks; permanent), `yy` / `p` copy and paste; open buffers follow a move |
-| in `SPC ,` (list) | `x` / `dd` close the buffer, `n` new buffer |
+| in `SPC ,` (list) | `x` / `dd` close the buffer (with unsaved changes: the second press, while the message says so), `n` new buffer |
 
 ## mini.nvim features
 

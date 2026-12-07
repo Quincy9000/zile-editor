@@ -3,6 +3,7 @@
 const std = @import("std");
 const Io = std.Io;
 const Editor = @import("../Editor.zig");
+const Buffer = @import("../core/Buffer.zig");
 const inlay = @import("inlay.zig");
 
 /// A notification shown at the top right for a few seconds (mini.notify):
@@ -45,10 +46,21 @@ pub const Message = struct {
     kind: Kind = .info,
     buf: [256]u8 = undefined,
     len: usize = 0,
+    /// It says "x again closes it without saving": what the same key does
+    /// now. Gone with the message, so unsaved text is only ever dropped
+    /// while the screen says it will be.
+    again: ?CloseAgain = null,
 
     pub fn text(m: *const Message) []const u8 {
         return m.buf[0..m.len];
     }
+};
+
+/// Closing buffers with unsaved changes, asked once: `buffer`, all but
+/// `buffer`, or all of them.
+pub const CloseAgain = struct {
+    what: enum { one, others, all },
+    buffer: ?*Buffer = null,
 };
 
 pub fn timeAfter(ed: *const Editor, ms: i64) Io.Timestamp {
