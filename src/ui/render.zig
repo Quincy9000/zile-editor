@@ -133,7 +133,7 @@ pub fn hoverCell(ed: *Editor, font: *const Font, x: f32, y: f32) ?[2]usize {
     if (ed.cmd.window != null or run_popup.popupTerminal(ed) != null or ed.picker != null or ed.window.term != null) return null;
     if (ed.windows.at(x, y) != ed.window) return null;
     const l = windowLayout(ed, font, ed.window);
-    if (x - l.x0 < l.text_x) return null; // the gutter
+    if (x - l.x0 < l.text_x or x - l.x0 >= l.width) return null; // the gutter, zen mode's space
     const c = l.cellAt(font, x - l.x0, y - l.y0) orelse return null;
     return .{ c.row, c.col };
 }
@@ -146,22 +146,33 @@ pub fn layoutFor(ed: *Editor, font: *const Font, w: *Editor.Windows.Window) Layo
     return windowLayout(ed, font, w);
 }
 
+/// Zen mode's empty space on each side of window `w`'s text, in whole
+/// cells: only while it is the one window showing text.
+fn zenPadding(ed: *const Editor, font: *const Font, w: *const Editor.Windows.Window) f32 {
+    if (!ed.options.zen or w.term != null or window_ops.textWindowCount(ed) != 1) return 0;
+    const share = @as(f32, @floatFromInt(@min(ed.options.zen_padding, 45))) / 100;
+    return @floor(w.rect.w * share / font.cell_w) * font.cell_w;
+}
+
 /// The text area of window `w`: below its header (when there are several
-/// windows), in coordinates local to `x0`/`y0`.
+/// windows) and between zen mode's empty sides, in coordinates local to
+/// `x0`/`y0`.
 pub fn windowLayout(ed: *Editor, font: *const Font, w: *Editor.Windows.Window) Layout {
     const header: f32 = if (ed.window_list.items.len > 1) font.cell_h else 0;
     const lines = window_ops.windowBuffer(ed, w).text.lineCount();
     const gutter_cols = @max(std.math.log10_int(lines) + 1, 3) + 2;
     const text_x = @as(f32, @floatFromInt(gutter_cols)) * font.cell_w;
     const text_h = @max(w.rect.h - header, 0);
+    const pad = zenPadding(ed, font, w);
+    const width = w.rect.w - 2 * pad;
     return .{
         .gutter_cols = gutter_cols,
         .text_x = text_x,
         .rows = @max(@as(usize, @intFromFloat(text_h / font.cell_h)), 1),
-        .cols = @max(@as(usize, @intFromFloat(@max(w.rect.w - text_x, 0) / font.cell_w)), 1),
+        .cols = @max(@as(usize, @intFromFloat(@max(width - text_x, 0) / font.cell_w)), 1),
         .status_y = text_h,
-        .width = w.rect.w,
-        .x0 = w.rect.x,
+        .width = width,
+        .x0 = w.rect.x + pad,
         .y0 = w.rect.y + header,
     };
 }
@@ -176,12 +187,9 @@ pub fn draw(ed: *Editor, font: *const Font, theme: *const Theme, l: Layout) void
     if (ed.side.window) |f| panels.drawSideWindow(ed, font, theme, f);
     if (ed.cmd.window) |f| panels.drawCmdFloat(ed, font, theme, f, l);
     // Popups at the focused window's cursor.
-    const fl = if (ed.cmd.window != null and ed.window == ed.cmd.window.?)
-        panels.floatLayout(ed, font, ed.window)
-    else if (ed.side.window != null and ed.window == ed.side.window.?)
-        panels.sideLayout(ed, font, ed.window)
-    else
-        windowLayout(ed, font, ed.window);
+    var fl = layoutFor(ed, font, ed.window);
+    // (They may use zen mode's empty space on the right.)
+    fl.width = ed.window.rect.x + ed.window.rect.w - fl.x0;
     gfx.pushOffset(fl.x0, fl.y0);
     popups.drawHover(ed, font, theme, fl);
     popups.drawDiagHover(ed, font, theme, fl);
@@ -264,7 +272,7 @@ fn drawWindow(ed: *Editor, font: *const Font, theme: *const Theme, w: *Editor.Wi
 
     // The text stays below the header while a scroll glides.
     gfx.endClip();
-    gfx.beginClip(r.x, wl.y0, r.w, @max(r.y + r.h - wl.y0, 0));
+    gfx.beginClip(wl.x0, wl.y0, wl.width, @max(r.y + r.h - wl.y0, 0));
     gfx.pushOffset(wl.x0, wl.y0);
     defer gfx.popOffset();
     text.drawText(ed, font, theme, wl, focused);

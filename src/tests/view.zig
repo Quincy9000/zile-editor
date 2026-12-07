@@ -345,6 +345,89 @@ test "TUI: the command editor and the terminal popup are framed with box lines o
     };
 }
 
+test "zen mode: SPC t zen; the code in the middle, nothing beside it; splits have the whole width" {
+    const gpa = testing.allocator;
+    const render = @import("../ui/render.zig");
+    const pointer = @import("../ui/pointer.zig");
+    const settings = @import("../config/settings.zig");
+    const Grid = @import("../tui/Grid.zig");
+    const gfx = @import("../ui/gfx.zig");
+    const Theme = @import("../ui/Theme.zig");
+    // The second line is wider than the window.
+    var ed = try testEditor("first\n" ++ @as([250]u8, @splat('w')) ++ "\nthird");
+    defer ed.deinit();
+    var font = @import("../ui/Font.zig").cells();
+    const theme = Theme.get(ed.theme.index);
+    var grid: Grid = .{};
+    defer grid.deinit(gpa);
+    try grid.resize(gpa, 100, 30);
+    gfx.grid = &grid;
+    defer gfx.grid = null;
+    const Screen = struct {
+        /// The columns from the first to past the last with something in
+        /// them, over the text's rows.
+        fn drawn(e: *Editor, f: *const @import("../ui/Font.zig"), t: *const Theme, g: *Grid) [2]usize {
+            render.draw(e, f, t, render.prepare(e, f, 100 * Grid.cell_w, 30 * Grid.cell_h));
+            var lo: usize = 100;
+            var hi: usize = 0;
+            for (g.cells[0 .. 29 * 100], 0..) |cell, i| {
+                const bg = cell.bg.r != t.bg.r or cell.bg.g != t.bg.g or cell.bg.b != t.bg.b;
+                if (!bg and (cell.cp == ' ' or cell.cp == 0)) continue;
+                lo = @min(lo, i % 100);
+                hi = @max(hi, i % 100 + 1);
+            }
+            return .{ lo, hi };
+        }
+    };
+    try testing.expectEqual([2]usize{ 0, 100 }, Screen.drawn(&ed, &font, theme, &grid));
+    const cols = ed.view.cols;
+
+    try ed.feed("<Space>tzen<CR>");
+    try testing.expect(ed.options.zen);
+    try ed.feed("<Esc><Esc>");
+    try testing.expectEqual(null, ed.picker);
+    try testing.expectEqual([2]usize{ 20, 80 }, Screen.drawn(&ed, &font, theme, &grid)); // 20% on each side
+    try testing.expectEqual(cols - 40, ed.view.cols); // the text wraps there
+    ed.options.wrap = false;
+    try testing.expectEqual([2]usize{ 20, 80 }, Screen.drawn(&ed, &font, theme, &grid));
+
+    // A click in the empty space: that end of the row, without scrolling.
+    const l = render.windowLayout(&ed, &font, ed.window);
+    pointer.pressText(&ed, &font, l, 95 * Grid.cell_w, 1.5 * Grid.cell_h, 1);
+    row_model.mouseRelease(&ed);
+    try testing.expectEqual(1, ed.cursorLine());
+    try testing.expectEqual(cols - 40 - 1, ed.view.cursor - ed.text().lineStart(1));
+    ed.scrollToCursor();
+    try testing.expectEqual(0, ed.view.left);
+    pointer.pressText(&ed, &font, l, 3 * Grid.cell_w, 2.5 * Grid.cell_h, 1);
+    row_model.mouseRelease(&ed);
+    try testing.expectEqual(ed.text().lineStart(2), ed.view.cursor);
+    try testing.expectEqual(null, render.hoverCell(&ed, &font, 95 * Grid.cell_w, 1.5 * Grid.cell_h));
+
+    // Splits use all of it; back to one, it is in the middle again.
+    // (Column 0 is blank: the cursor line is the right window's.)
+    try ed.feed("<cmd:split_right>");
+    try testing.expectEqual([2]usize{ 1, 100 }, Screen.drawn(&ed, &font, theme, &grid));
+    try ed.feed("<cmd:window_close>");
+    try testing.expectEqual([2]usize{ 20, 80 }, Screen.drawn(&ed, &font, theme, &grid));
+
+    // config.zon: how much; never so much that no code is left.
+    for ([_]struct { [:0]const u8, [2]usize }{
+        .{ ".{ .zenpadding = 10 }", .{ 10, 90 } },
+        .{ ".{ .zenpadding = 0 }", .{ 0, 100 } },
+        .{ ".{ .zenpadding = 300 }", .{ 45, 55 } },
+    }) |case| {
+        const loaded = settings.parse(case[0]);
+        try testing.expectEqual(0, loaded.problems.len);
+        try testing.expectEqual(0, settings.apply(&ed, &loaded.settings).len);
+        try testing.expect(ed.options.zen); // not in the file: as it was
+        try testing.expectEqual(case[1], Screen.drawn(&ed, &font, theme, &grid));
+    }
+    try ed.feed("<Space>tzen<CR><Esc><Esc>");
+    try testing.expect(!ed.options.zen);
+    try testing.expectEqual([2]usize{ 0, 100 }, Screen.drawn(&ed, &font, theme, &grid));
+}
+
 test "SPC in visual mode, then Esc: the selection is still there" {
     var ed = try testEditor("say hello world\n");
     defer ed.deinit();

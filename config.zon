@@ -34,6 +34,12 @@
     .highlightpatterns = true,
     .stickycontext = true,
 
+    // Zen mode (SPC t, zen): the code in the middle, with empty space on
+    // its left and right. zenpadding is that space on each side, in percent
+    // of the window's width (45 at most). Splits use the whole width.
+    .zen = false,
+    .zenpadding = 20,
+
     // Code: the language server, git, the debugger
     .diagnostictext = false,
     .inlayhints = true,

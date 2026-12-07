@@ -7,6 +7,7 @@ const Command = cmds.Command;
 const Context = cmds.Context;
 const Handler = cmds.Handler;
 
+const window_ops = @import("../editor/window_ops.zig");
 const openPicker = @import("pickers.zig").openPicker;
 
 pub const commands = [_]Command{
@@ -25,6 +26,7 @@ pub const commands = [_]Command{
     .{ .name = "toggle_cursor_word", .doc = "Word under cursor", .run = toggle("cursor_word", "word under cursor highlight") },
     .{ .name = "toggle_indent_scope", .doc = "Indent scope guide", .run = toggle("indent_scope", "indent scope guide") },
     .{ .name = "toggle_wrap", .doc = "Line wrap", .run = toggle("wrap", "line wrap") },
+    .{ .name = "toggle_zen", .doc = "Zen mode (the code in the middle)", .run = toggleZen, .ghost = true },
     .{ .name = "toggle_code_lens", .doc = "Code lens", .run = toggle("code_lens", "code lens") },
     .{ .name = "toggle_home_filter", .doc = "Home search skips .git, node_modules, caches, build output", .run = toggle("home_filter", "home search filter") },
     .{ .name = "toggle_sticky_context", .doc = "Sticky context (the scope headers above the window)", .run = toggle("sticky_context", "sticky context") },
@@ -55,6 +57,12 @@ pub fn toggle(comptime name: []const u8, comptime label: []const u8) Handler {
             ed.setMessage(.info, label ++ " {s}", .{if (on) "on" else "off"});
         }
     }.run;
+}
+
+fn toggleZen(c: Context) !void {
+    const ed = c.ed;
+    try toggle("zen", "zen mode")(c);
+    if (ed.options.zen and window_ops.textWindowCount(ed) > 1) ed.setMessage(.info, "zen mode on: it shows when one code window is left", .{});
 }
 
 fn zoom(comptime how: enum { in, out, reset }) Handler {

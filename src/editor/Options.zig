@@ -65,6 +65,11 @@ sticky_context: bool = true,
 /// Long lines wrap onto more rows, at word boundaries, keeping their
 /// indent (`SPC t l`); no sideways scrolling then.
 wrap: bool = true,
+/// Zen mode: the code in the middle, with empty space on both sides
+/// (while one window shows code; splits use the room they have).
+zen: bool = false,
+/// That space, on each side: percent of the window's width (45 at most).
+zen_padding: usize = 20,
 /// A modified file is written when you leave insert mode, when you
 /// leave the file (another buffer or window), or zile loses focus.
 autosave: bool = true,

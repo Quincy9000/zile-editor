@@ -110,6 +110,13 @@ pub fn codeWindowCount(ed: *const Editor) usize {
     return n;
 }
 
+/// Windows showing text, not a terminal.
+pub fn textWindowCount(ed: *const Editor) usize {
+    var n: usize = 0;
+    for (ed.window_list.items) |w| n += @intFromBool(w.term == null);
+    return n;
+}
+
 pub fn closeWindow(ed: *Editor) void {
     // A panel's text side isn't one of the splits: closing it leaves it.
     if (@import("side_float.zig").focused(ed)) return @import("side_float.zig").close(ed);

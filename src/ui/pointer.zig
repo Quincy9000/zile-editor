@@ -28,9 +28,10 @@ pub const ClickCounter = struct {
 };
 
 /// A press at pixel `x`, `y` on the text laid out as `l`, clicked `n_clicks`
-/// times in a row: the cursor goes there (a word, a line at 2 and 3).
+/// times in a row: the cursor goes there (a word, a line at 2 and 3). In
+/// zen mode's empty space, to that end of the row.
 pub fn pressText(ed: *Editor, font: *const Font, l: render.Layout, x: f32, y: f32, n_clicks: u8) void {
-    if (l.cellAt(font, x - l.x0, y - l.y0)) |cell| row_model.mousePress(ed, cell.row, cell.col, n_clicks);
+    if (l.cellAt(font, @min(x - l.x0, l.width - 1), y - l.y0)) |cell| row_model.mousePress(ed, cell.row, cell.col, n_clicks);
 }
 
 /// The pointer dragged to `x`, `y` after a press on the focused window's
