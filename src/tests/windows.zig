@@ -314,10 +314,11 @@ test "SPC w: the windows picker flips, moves, makes, resizes, swaps, maximises" 
     const right = ed.window;
     try ed.openFile("src/editing/format.zig"); // a file of its own
     ed.windows.layout(.{ .w = 100, .h = 50 }, 1, 1);
-    // SPC w Enter: the other window (the one you're in is listed last).
+    // SPC w Enter: the other window (the list opens on the one you're in).
     try ed.feed("<Space>w");
     settlePicker(&ed);
-    try testing.expectEqualStrings("here", ed.picker.?.itemAt(1).?.detail);
+    try testing.expectEqual(0, ed.picker.?.selected);
+    try testing.expectEqualStrings("here", ed.picker.?.itemAt(0).?.detail);
     try ed.feed("<CR>");
     const left = ed.window;
     try testing.expect(left != right);
@@ -331,8 +332,7 @@ test "SPC w: the windows picker flips, moves, makes, resizes, swaps, maximises" 
     try testing.expectEqual(right, ed.window);
     try ed.feed("<Space>wh");
     try testing.expectEqual(left, ed.window);
-    // > widens the one you're in (the left), whatever row is selected; the
-    // list stays.
+    // > moves the line right, whatever row is selected; the list stays.
     const before = left.rect.w;
     try ed.feed("<Space>w>>");
     try testing.expect(ed.picker != null);
@@ -353,7 +353,7 @@ test "SPC w: the windows picker flips, moves, makes, resizes, swaps, maximises" 
     // "+ New window right...": the Files picker, and the file opens beside.
     try ed.feed("<Space>w");
     settlePicker(&ed);
-    ed.picker.?.selected = 2; // past the two windows
+    ed.picker.?.goTo(2); // past the two windows
     try ed.feed("<CR>");
     try testing.expectEqual(.browse, ed.picker.?.kind);
     try ed.feed("build.zig");
@@ -365,10 +365,85 @@ test "SPC w: the windows picker flips, moves, makes, resizes, swaps, maximises" 
     const here = ed.buffer;
     try ed.feed("<Space>w");
     settlePicker(&ed);
-    try testing.expect(!std.mem.eql(u8, "here", ed.picker.?.itemAt(0).?.detail));
+    try ed.feed("<Down>");
+    try testing.expect(!std.mem.eql(u8, "here", ed.picker.?.itemAt(ed.picker.?.selected).?.detail));
     try ed.feed("v");
     try testing.expectEqual(4, ed.window_list.items.len);
     try testing.expectEqual(here, ed.buffer);
+}
+
+test "SPC w < and >: the line moves the way the key points, from either side" {
+    var ed = try testEditor("one");
+    defer ed.deinit();
+    ed.windows.layout(.{ .w = 100, .h = 50 }, 1, 1);
+    try ed.feed("<Space>wv");
+    const right = ed.window;
+    const left = ed.windows.next(right);
+    for ([_]*Editor.Windows.Window{ left, right }) |w| {
+        window_ops.focusWindow(&ed, w);
+        ed.windows.layout(.{ .w = 100, .h = 50 }, 1, 1);
+        const line = right.rect.x;
+        try ed.feed("<Space>w<lt>");
+        ed.windows.layout(.{ .w = 100, .h = 50 }, 1, 1);
+        try testing.expect(right.rect.x < line);
+        try ed.feed(">");
+        ed.windows.layout(.{ .w = 100, .h = 50 }, 1, 1);
+        try testing.expectEqual(line, right.rect.x);
+        try ed.feed(">");
+        ed.windows.layout(.{ .w = 100, .h = 50 }, 1, 1);
+        try testing.expect(right.rect.x > line);
+        try ed.feed("<Esc>");
+    }
+}
+
+test "SPC w Enter: the previous window until you go to a row, then that row's" {
+    var ed = try testEditor("one");
+    defer ed.deinit();
+    ed.windows.layout(.{ .w = 90, .h = 50 }, 1, 1);
+    const a = ed.window;
+    try ed.feed("<Space>wv");
+    const b = ed.window;
+    try ed.feed("<Space>wv");
+    const c = ed.window;
+    window_ops.focusWindow(&ed, a);
+    window_ops.focusWindow(&ed, b);
+    window_ops.focusWindow(&ed, c);
+    ed.windows.layout(.{ .w = 90, .h = 50 }, 1, 1);
+    try ed.feed("<Space>w<CR>");
+    try testing.expectEqual(b, ed.window);
+    // After a resize of the one you're in: still the previous one.
+    const line = c.rect.x;
+    try ed.feed("<Space>w<lt>");
+    try testing.expectEqual(b, ed.window);
+    ed.windows.layout(.{ .w = 90, .h = 50 }, 1, 1);
+    try testing.expect(c.rect.x < line);
+    try ed.feed("<CR>");
+    try testing.expectEqual(c, ed.window);
+    // Gone to a row: that one (c here, b, a).
+    try ed.feed("<Space>w<Down><Down><CR>");
+    try testing.expectEqual(a, ed.window);
+    // Away and back to your own row: you stay.
+    try ed.feed("<Space>w<Down><Up><CR>");
+    try testing.expectEqual(a, ed.window);
+    try testing.expectEqual(null, ed.picker);
+}
+
+test "SPC w 1-9: straight to the window with that number" {
+    var ed = try testEditor("one");
+    defer ed.deinit();
+    ed.windows.layout(.{ .w = 90, .h = 50 }, 1, 1);
+    try ed.feed("<Space>wv<Space>wv");
+    try testing.expectEqual(3, ed.window_list.items.len);
+    for ([_]usize{ 1, 3, 2, 2 }) |n| {
+        var buf: [16]u8 = undefined;
+        try ed.feed(try std.fmt.bufPrint(&buf, "<Space>w{d}", .{n}));
+        try testing.expectEqual(null, ed.picker);
+        try testing.expectEqual(ed.window_list.items[n - 1], ed.window);
+    }
+    // No such window: you stay.
+    try ed.feed("<Space>w7");
+    try testing.expectEqual(ed.window_list.items[1], ed.window);
+    try testing.expectEqual(null, ed.picker);
 }
 
 test "QQ quits without asking, even with unsaved changes; Qq still records" {

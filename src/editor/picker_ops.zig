@@ -62,6 +62,10 @@ pub fn acceptPickerAlt(ed: *Editor) !void {
 /// right, <C-s>: below).
 pub fn acceptPickerAs(ed: *Editor, target: OpenTarget) !void {
     const p = ed.picker orelse return;
+    if (!p.chosen) if (sources.acceptUnchosen(p.kind)) |run| {
+        picker_query.closePicker(ed);
+        return run(ed, null);
+    };
     const choice = try p.choice();
     defer choice.deinit(ed.gpa);
     // The toggles: flip the row, list them again with the new states.

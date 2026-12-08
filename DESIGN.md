@@ -97,7 +97,7 @@ the row, `/` types to filter.
 | `SPC` | Leader menu | every row below, on its key; `i` filters |
 | `SPC SPC` (and `SPC .`) | Files: the explorer | starts as the project's folder (`SPC .`: the current file's), its entries only; typing searches two ways at once: **here** (the folder's entries and every file below it, the ones you visit most first; instant, ranked by the file name then nearness) and, under a line, **elsewhere** (`files_global`, a second engine run per query: files you opened in other places, then `fd --fixed-strings` over `$HOME`, skipping `.git`, `node_modules`, caches and build output unless `SPC t` turns that off), so `main.zig` shows this project's first and `zshrc` finds `~/.zshrc` from any project; Create is the last row; a folder path typed out (`src/`, `~/code/x`, `/etc`, `../y`) goes there with `/` or Enter, `/` with nothing typed starts at the root, `BS` on nothing goes up; `c` works here (a cd: Files, search, the runner and the terminal start from this folder from now on); `o n r m x yy p` the explorer's file operations; `C-t` scopes: folder · buffers · recent everywhere · whole disk |
 | `SPC b` | Files, open scope | `x` / `C-x` close (with unsaved changes: again closes it without saving; `o` and `X` too), `n` new, `s` save, `S` save all, `r` rename / move, `w` save as, `c` copy to, `R` revert, `D` delete the file, `o` close the others, `X` close all, `y` / `Y` copy path |
-| `SPC w` | Windows | rows: the other windows (last used first), the one you're in last (`SPC w Enter` flips back), then `+ New window right… / below…` (pick what it shows in Files; cancel: no window) and `+ New terminal window`; the preview draws the layout (selected window double-lined, yours `*`); `w` (`SPC w w`) back to the previous window and again to toggle, `h j k l` the window that way from yours, keys about where you are act on the window you're in: `v` / `s` split, `z` maximise / back, `b` its buffer, `o` only, `=` equal, `>` `<` `+` `-` grow / shrink (stays open), `t` terminal; keys about a window as a thing act on the selected row: Enter go there, `x` close, `X` swap with yours |
+| `SPC w` | Windows | rows: the one you're in (selected), the others (last used first); Enter before going to a row flips back to the previous window (after `<` `>` too), on a row you went to it goes there; then `+ New window right… / below…` (pick what it shows in Files; cancel: no window) and `+ New terminal window`; no preview (the windows are in view above it), so it is only as tall as its rows; `w` (`SPC w w`) back to the previous window and again to toggle, `1`-`9` the window with that number (left to right, top to bottom; shown in the top right corner of each window while the picker is open, on the picker's top edge for one behind it), `h j k l` the window that way from yours, keys about where you are act on the window you're in: `v` / `s` split, `z` maximise / back, `b` its buffer, `o` only, `=` equal, `>` `<` `+` `-` grow / shrink (stays open), `t` terminal; keys about a window as a thing act on the selected row: Enter go there, `x` close, `X` swap with yours |
 | `SPC d` | Debug | gdb: see Debugger below |
 | `SPC t` | toggles | every setting with its on / off state; Enter flips it and the list stays; colour scheme, text size |
 | `SPC l` | code (menu) | `.` rename, `r` references, `a` actions, `f` format, `d` definition, `i` implementations, `k` docs, `l` symbols (`C-t`: project), `w` project symbols, `x` errors, `c` colour wheel, `m` man pages, `t` todo tag, `W` trim whitespace |
@@ -138,7 +138,7 @@ The table below is the history of what was built, with its keys in this layout.
 | `SPC w s` + `h/j/k/l` | split: a new window on that side showing this buffer (focus moves into it) | done |
 | `SPC w h/j/k/l`, `SPC w w` | focus the window on that side; the next window (wrapping) | done |
 | `SPC w d` / `SPC w c`, `SPC w o`, `SPC w =` | close window, close the others, equal sizes | done |
-| `SPC w r` + `h/j/k/l`, `=` | resize mode (stays open): move the border on that side (the window's other border if none) left/down/up/right, two columns or one row per press; `=` equal sizes; any other key leaves and acts as usual. `SPC w <` / `>` move a border left / right the same way | done |
+| `SPC w r` + `h/j/k/l`, `=` | resize mode (stays open): move the border on that side (the window's other border if none) left/down/up/right, two columns or one row per press; `=` equal sizes; any other key leaves and acts as usual. `SPC w <` / `>` move the line beside the window left / right, whichever side of it you are on (between two windows: always the same line, so one undoes the other) | done |
 | `SPC b e`, `SPC b b` / `SPC b b` / ``SPC ` ``, `SPC b o`, `SPC b d`, `SPC b s` / `SPC b a` | new empty buffer, flip to the other buffer (picker: `SPC f b` / `SPC ,`), kill others (keeps unsaved), revert from disk, save / save all | done |
 | in pickers: `<S-Tab>`, `<C-v>`, `<C-s>` | "Open in..." menu (this window, split right/below/left/above); open in a split right / below. Works for files, buffers, grep, references, symbols, diagnostics, jumps, run errors, git changes, explorer files; on a project (`SPC p p`) the split opens once a file is picked | done |
 | `zile -t` | terminal mode: the same editor drawn in the terminal; automatic when there is no display (SSH) or no window can open | done |
@@ -257,9 +257,11 @@ code actions, buffers, jumplist, registers, terminals.
   replacement); `SPC '` resumes the last picker. (Ctrl keys *inside* the picker
   are list navigation, not commands.)
 - **What you're on goes last.** A picker never starts on the thing you
-  already have (unless it's the only row): buffers, windows, recent files,
-  projects and branches list the current one last, so `SPC b Enter` and
-  `SPC w Enter` flip back to the previous buffer / window.
+  already have (unless it's the only row): buffers, recent files, projects
+  and branches list the current one last, so `SPC b Enter` flips back to the
+  previous buffer. Windows are the exception: most keys there act on the one
+  you're in, so it is first and selected, and `SPC w Enter` still flips back
+  (Enter means the previous window until you go to a row).
 - **Scopes, not more pickers.** Pickers that differ only in what they
   range over are one picker with scopes; `C-t` steps through them keeping
   the query, and the bottom bar shows them (`C-t project · open · ...`).

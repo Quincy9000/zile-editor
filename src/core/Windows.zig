@@ -275,18 +275,33 @@ fn extentOf(n: *const Node, axis: Axis, lo: *f32, hi: *f32) void {
 /// Grows (`delta` > 0) or shrinks `w` along `axis` by moving the divider of
 /// its nearest split on that axis.
 pub fn resize(w: *Window, axis: Axis, delta: f32) void {
+    const near = nearestSplit(w, axis) orelse return;
+    shiftDivider(near.split, if (near.first) delta else -delta);
+}
+
+/// Moves the divider `resize` would, but right/down for `delta` > 0 and
+/// left/up for `delta` < 0, whichever side of it `w` is on. Always the same
+/// divider, so one way undoes the other. False when `w` has none.
+pub fn moveDivider(w: *Window, axis: Axis, delta: f32) bool {
+    const near = nearestSplit(w, axis) orelse return false;
+    shiftDivider(near.split, delta);
+    return true;
+}
+
+fn shiftDivider(n: *Node, delta: f32) void {
+    const s = &n.kind.split;
+    s.ratio = std.math.clamp(s.ratio + delta, 0.1, 0.9);
+}
+
+/// The innermost split on `axis` around `w`, and whether `w` is in its first
+/// (left/top) half.
+fn nearestSplit(w: *Window, axis: Axis) ?struct { split: *Node, first: bool } {
     var child = w.node;
-    var n = child.parent;
-    while (n) |p| : ({
-        child = p;
-        n = p.parent;
-    }) {
-        const s = &p.kind.split;
-        if (s.axis != axis) continue;
-        const sign: f32 = if (s.first == child) 1 else -1;
-        s.ratio = std.math.clamp(s.ratio + sign * delta, 0.1, 0.9);
-        return;
+    while (child.parent) |p| : (child = p) {
+        const s = p.kind.split;
+        if (s.axis == axis) return .{ .split = p, .first = s.first == child };
     }
+    return null;
 }
 
 /// Lays the tree out in `area`, splitting on whole cells.

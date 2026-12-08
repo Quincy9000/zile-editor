@@ -202,7 +202,10 @@ pub fn draw(ed: *Editor, font: *const Font, theme: *const Theme, l: Layout) void
     status.drawStatus(ed, font, theme, l);
     status.drawToasts(ed, font, theme, l);
     status.drawKeyHints(ed, font, theme, l);
-    if (ed.picker) |p| picker_view.draw(p, font, theme, l);
+    if (ed.picker) |p| {
+        if (p.kind == .windows) picker_view.drawWindowNumbers(p, font, theme, l);
+        picker_view.draw(p, font, theme, l);
+    }
     if (ed.db.grid) |*g| grid_view.drawGrid(g, font, theme, l);
     // A command waiting for one key, and saying so (a bookmark's name).
     if (ed.awaiting_char) |a| if (a.cmd.char_prompt.len > 0) picker_view.drawPromptBox(font, theme, l, a.cmd.char_prompt, "");

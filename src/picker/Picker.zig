@@ -35,6 +35,9 @@ shown: *Engine,
 want_gen: u64 = 0,
 snap: Engine.Snapshot = .{},
 selected: usize = 0,
+/// A row was chosen: moved to, clicked, or searched for (else the selection
+/// is only where the picker opened).
+chosen: bool = false,
 /// First visible row (maintained by the view).
 top: usize = 0,
 preview: sources.Preview = .{},
@@ -192,6 +195,7 @@ fn applyWantSelect(p: *Picker) void {
 /// Switches source if the prefix changed and sends the query to the engine.
 pub fn queryChanged(p: *Picker) !void {
     p.ed.dropCloseAgain();
+    p.chosen = p.activeQuery().len > 0;
     const k = p.kindForQuery();
     if (k != p.kind or sources.queryDriven(k, p.ed.io)) {
         // A new engine: for another source, or because the source itself
@@ -332,6 +336,7 @@ pub fn move(p: *Picker, delta: isize) void {
 /// The user goes to `row`.
 pub fn goTo(p: *Picker, row: usize) void {
     if (row != p.selected) p.ed.dropCloseAgain();
+    p.chosen = true;
     p.selected = row;
 }
 

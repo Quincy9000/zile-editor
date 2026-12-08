@@ -237,6 +237,14 @@ pub fn accept(kind: Kind, ed: *Editor, item: Item) !void {
     }
 }
 
+/// What Enter does while no row was chosen, where that isn't the selected
+/// row (the windows: back to the previous one).
+pub fn acceptUnchosen(kind: Kind) ?*const fn (ed: *Editor, item: ?Item) anyerror!void {
+    return switch (kind) {
+        inline else => |k| if (@hasDecl(Impl(k), "acceptUnchosen")) &Impl(k).acceptUnchosen else null,
+    };
+}
+
 pub fn create(kind: Kind, ed: *Editor, query: []const u8) !void {
     switch (kind) {
         inline else => |k| if (@hasDecl(Impl(k), "create")) try Impl(k).create(ed, query),
@@ -313,6 +321,14 @@ pub fn selectAsked(ed: *Editor) void {
 pub fn rowKeys(kind: Kind) []const u8 {
     return switch (kind) {
         inline else => |k| if (@hasDecl(Impl(k), "row_keys")) Impl(k).row_keys else "",
+    };
+}
+
+/// `1`-`9` in the picker's normal mode, where its rows are numbered (the
+/// windows: go to that one). The picker closes first.
+pub fn numberKey(kind: Kind) ?*const fn (ed: *Editor, n: usize) anyerror!void {
+    return switch (kind) {
+        inline else => |k| if (@hasDecl(Impl(k), "numberKey")) &Impl(k).numberKey else null,
     };
 }
 
@@ -435,8 +451,23 @@ pub fn detailLocation(ed: *Editor, item: Item) !?Location {
 pub fn preview(kind: Kind, ed: *Editor, item: *const Item, out: *Preview) !void {
     out.clear();
     switch (kind) {
-        inline else => |k| try Impl(k).preview(ed, item, out),
+        inline else => |k| if (comptime hasPreview(k)) try Impl(k).preview(ed, item, out),
     }
+}
+
+/// A source without a preview says how many rows it has instead.
+pub fn hasPreview(kind: Kind) bool {
+    return switch (kind) {
+        inline else => |k| !@hasDecl(Impl(k), "fitRows"),
+    };
+}
+
+/// The rows a picker without a preview is made to fit (null: the usual
+/// height).
+pub fn fitRows(kind: Kind, ed: *const Editor) ?usize {
+    return switch (kind) {
+        inline else => |k| if (comptime hasPreview(k)) null else Impl(k).fitRows(ed),
+    };
 }
 
 // ---------------------------------------------------------------------------

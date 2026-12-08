@@ -51,19 +51,25 @@ pub fn listRows(font: *const Font, l: render.Layout) usize {
     return std.math.clamp(above * 45 / 100, 8, 24);
 }
 
+/// Where picker `p` goes, as tall as its kind wants.
+fn pickerDock(p: *const Picker, font: *const Font, theme: *const Theme, l: render.Layout) Dock {
+    const d = dock(font, l, listRows(font, l));
+    const menu_rows = sources.rowKeys(p.kind).len;
+    const fit = sources.fitRows(p.kind, p.ed);
+    if (menu_rows == 0 and fit == null) return d;
+    // The query line, the rows, the key bar.
+    const bar: usize = if (actionBar(p)) actionBarLines(p, font, theme, d.bx, 0, d.cols, 0) else 0;
+    const want = 1 + (fit orelse menu_rows) + bar;
+    // A menu is as tall as its rows (when the window has room): no
+    // scrolling to find a key. The windows no taller than they need.
+    const other = if (fit != null) want < d.rows else want > d.rows;
+    return if (other) dock(font, l, want) else d;
+}
+
 pub fn draw(p: *Picker, font: *const Font, theme: *const Theme, l: render.Layout) void {
     const cw = font.cell_w;
     const ch = font.cell_h;
-    const d = blk: {
-        const d0 = dock(font, l, listRows(font, l));
-        // A menu is as tall as its rows (when the window has room): no
-        // scrolling to find a key. The query line, the rows, the key bar.
-        const menu_rows = sources.rowKeys(p.kind).len;
-        if (menu_rows == 0) break :blk d0;
-        const bar0: usize = if (actionBar(p)) actionBarLines(p, font, theme, d0.bx, 0, d0.cols, 0) else 0;
-        const want = 1 + menu_rows + bar0;
-        break :blk if (want > d0.rows) dock(font, l, want) else d0;
-    };
+    const d = pickerDock(p, font, theme, l);
     const box_cols = d.cols;
     const box_rows = d.rows;
     const bx = d.bx;
@@ -78,7 +84,7 @@ pub fn draw(p: *Picker, font: *const Font, theme: *const Theme, l: render.Layout
     drawQueryLine(p, font, theme, bx, by, box_cols);
     rect(bx, by + ch, bw, 1, theme.popup_border);
 
-    const show_preview = box_cols >= preview_min_cols;
+    const show_preview = box_cols >= preview_min_cols and sources.hasPreview(p.kind);
     const list_cols = if (show_preview) box_cols * 2 / 5 else box_cols;
     // The picker's actions along the bottom, when it has any.
     // As many lines as its keys need: a key that isn't shown isn't found.
@@ -96,6 +102,38 @@ pub fn draw(p: *Picker, font: *const Font, theme: *const Theme, l: render.Layout
         hits.scrollArea(px, by + ch, bx + bw - px, @as(f32, @floatFromInt(visible)) * ch, .picker_preview);
     }
     if (bar > 0) _ = actionBarLines(p, font, theme, bx, by + bh - @as(f32, @floatFromInt(bar)) * ch, box_cols, bar);
+}
+
+/// While `SPC w` is open: each window's number (the key that goes there) in
+/// a box in its top right corner, yours in the cursor's colour. One that
+/// would be behind the picker sits on the picker's top edge instead, left of
+/// any box already there. 7 by 3 cells: about square, a cell being twice as
+/// tall as wide.
+pub fn drawWindowNumbers(p: *const Picker, font: *const Font, theme: *const Theme, l: render.Layout) void {
+    const list = p.ed.window_list.items;
+    if (list.len < 2) return;
+    const cw = font.cell_w;
+    const ch = font.cell_h;
+    const bw = 7 * cw;
+    const bh = 3 * ch;
+    const lowest = @max(pickerDock(p, font, theme, l).by - bh, 0);
+    var placed: [9][2]f32 = undefined;
+    for (list[0..@min(list.len, placed.len)], 0..) |w, i| {
+        var x = @max(@floor(w.rect.x + w.rect.w - bw), 0);
+        const y = @min(w.rect.y, lowest);
+        // Past every box it would cover (each step may meet another).
+        var again = true;
+        while (again) {
+            again = false;
+            for (placed[0..i]) |o| if (@abs(o[0] - x) < bw and @abs(o[1] - y) < bh) {
+                x = o[0] - bw - cw;
+                again = true;
+            };
+        }
+        placed[i] = .{ x, y };
+        rect(x, y, bw, bh, if (w == p.ed.window) theme.cursor else theme.mode_normal);
+        font.drawCodepoint(@intCast('1' + i), x + 3 * cw, y + ch, theme.mode_text);
+    }
 }
 
 /// Where the action bar's next part goes: parts flow left to right and
@@ -195,6 +233,7 @@ fn actionBarLines(p: *const Picker, font: *const Font, theme: *const Theme, x0: 
         f.put("C-s", "split below", "<C-s>");
     }
     if (sources.altAccept(p.kind)) |alt| f.put("C-⏎", alt.label, "<C-CR>");
+    if (sources.numberKey(p.kind) != null) f.put(if (typing) "Esc 1-9" else "1-9", "go to that one", null);
     for (actions) |a| {
         const key = if (!typing and a.key != 0)
             std.fmt.bufPrint(&buf, "{c}", .{a.key}) catch continue
@@ -274,6 +313,8 @@ fn drawQueryLine(p: *Picker, font: *const Font, theme: *const Theme, bx: f32, y:
         const hint = switch (p.kind) {
             .browse => "  o folder · n file · r rename · m move · x delete · yy p copy · i type",
             .buffers => "  j/k move · Enter open · i type",
+            // Its j/k go to the window that way.
+            .windows => "  ↑/↓ move · Enter open · i type · q close",
             .runner => "  j/k move · Enter run · i type",
             .quickfix => "  j/k move · Enter open · x clear the list · i type",
             else => if (sources.rowKeys(p.kind).len > 0) blk: {
@@ -521,4 +562,63 @@ pub fn clipCells(s: []const u8, max: usize) []const u8 {
     var n: usize = 0;
     while (n < max) : (n += 1) _ = it.next() orelse return s;
     return s[0..it.i];
+}
+
+test "SPC w: each window's number in a box in its top right corner, gone with the picker" {
+    const Grid = @import("../tui/Grid.zig");
+    const gpa = std.testing.allocator;
+    var ed = try Editor.init(gpa, std.testing.io);
+    defer ed.deinit();
+    var grid: Grid = .{};
+    defer grid.deinit(gpa);
+    try grid.resize(gpa, 100, 40);
+    gfx.grid = &grid;
+    defer gfx.grid = null;
+    var font = Font.cells();
+    const theme = Theme.get(ed.theme.index);
+    try ed.feed("<cmd:split_right><Space>w");
+    for ([_]bool{ true, false }) |open| {
+        if (!open) try ed.feed("<Esc>");
+        const l = render.prepare(&ed, &font, 100 * Grid.cell_w, 40 * Grid.cell_h);
+        render.draw(&ed, &font, theme, l);
+        for (ed.window_list.items, '1'..) |w, digit| {
+            const right: usize = @intFromFloat((w.rect.x + w.rect.w) / Grid.cell_w);
+            const color = if (w == ed.window) theme.cursor else theme.mode_normal;
+            for (0..3) |row| for (right - 7..right) |col| {
+                const cell = grid.cells[row * grid.cols + col];
+                try std.testing.expectEqual(open, std.meta.eql(cell.bg, color));
+                if (open) try std.testing.expectEqual(if (row == 1 and col == right - 4) @as(u21, @intCast(digit)) else ' ', cell.cp);
+            };
+        }
+    }
+}
+
+test "SPC w: as tall as its rows, and a split behind it has its number on its top edge" {
+    const Grid = @import("../tui/Grid.zig");
+    const gpa = std.testing.allocator;
+    var ed = try Editor.init(gpa, std.testing.io);
+    defer ed.deinit();
+    var grid: Grid = .{};
+    defer grid.deinit(gpa);
+    try grid.resize(gpa, 120, 50);
+    gfx.grid = &grid;
+    defer gfx.grid = null;
+    var font = Font.cells();
+    const theme = Theme.get(ed.theme.index);
+    // Stacked, the lower ones ever shorter: the last start behind the picker.
+    try ed.feed("<cmd:split_down><cmd:split_down><cmd:split_down><cmd:split_down><Space>w");
+    ed.picker.?.sync();
+    const l = render.prepare(&ed, &font, 120 * Grid.cell_w, 50 * Grid.cell_h);
+    render.draw(&ed, &font, theme, l);
+    const d = pickerDock(ed.picker.?, &font, theme, l);
+    try std.testing.expect(d.rows < listRows(&font, l));
+    try std.testing.expect(ed.window_list.items[4].rect.y >= d.by);
+    // Every number is in view, in a box of its own.
+    for (ed.window_list.items, '1'..) |w, digit| {
+        const color = if (w == ed.window) theme.cursor else theme.mode_normal;
+        var found: usize = 0;
+        const above: usize = @intFromFloat(d.by / Grid.cell_h);
+        for (grid.cells[0 .. above * grid.cols]) |cell| found += @intFromBool(cell.cp == digit and std.meta.eql(cell.bg, color));
+        try std.testing.expectEqual(1, found);
+    }
 }

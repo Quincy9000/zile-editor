@@ -60,6 +60,11 @@ pub fn pickerQueryKey(ed: *Editor, ev: KeyEvent) !bool {
             try pickerRunRow(ed, p, @intCast(id));
             return true;
         }
+        if (b >= '1' and b <= '9') if (sources.numberKey(p.kind)) |run| {
+            closePicker(ed);
+            try run(ed, b - '0');
+            return true;
+        };
         for (sources.itemActions(p.kind)) |*a| if (a.key == b) {
             try runPickerAction(ed, p, a);
             return true;
