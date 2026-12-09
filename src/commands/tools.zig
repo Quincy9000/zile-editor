@@ -7,6 +7,7 @@ const color_wheel = @import("../editor/color_wheel.zig");
 const window_ops = @import("../editor/window_ops.zig");
 const quickfix_list = @import("../editor/quickfix_list.zig");
 const run_popup = @import("../editor/run_popup.zig");
+const python_ops = @import("../editor/python_ops.zig");
 const sql_ops = @import("../editor/sql_ops.zig");
 
 const cmds = @import("../commands.zig");
@@ -28,7 +29,9 @@ pub const commands = [_]Command{
     .{ .name = "run_command", .doc = "Run a command (multi-line editor)", .run = termCmd(.command), .once = true },
     .{ .name = "run_again", .doc = "Run the runner command again", .run = termCmd(.again), .once = true },
     .{ .name = "run_sql", .doc = "Run the SQL statement (or selection)", .run = runSql(false), .once = true },
-    .{ .name = "run_sql_or_newline", .doc = "Run the SQL statement; elsewhere a new line", .run = runSqlOrNewline, .once = true, .hidden = true },
+    .{ .name = "run_python", .doc = "Run the Python script (in a SQL string: the SQL)", .run = runPython, .once = true },
+    .{ .name = "run_here", .doc = "Run the SQL statement or the Python script", .run = runHere, .once = true, .hidden = true },
+    .{ .name = "run_here_or_newline", .doc = "Run the SQL statement or the Python script; elsewhere a new line", .run = runHereOrNewline, .once = true, .hidden = true },
     .{ .name = "stored_data", .doc = "Stored data: see and clear what zile remembers", .run = storedData, .once = true },
     .{ .name = "sql_results", .doc = "SQL results: the last statement's rows", .run = sqlResults, .once = true },
     .{ .name = "run_sql_file", .doc = "Run the whole SQL file", .run = runSql(true), .once = true },
@@ -93,11 +96,23 @@ fn sqlResults(c: Context) anyerror!void {
     try sql_ops.showSqlResults(c.ed);
 }
 
-/// Insert-mode Ctrl-Enter: in a SQL file the statement being written is
-/// run (you stay typing); in any other file it is Enter.
-fn runSqlOrNewline(c: Context) anyerror!void {
-    const lang = if (c.ed.buffer.syntax) |syn| syn.lang.name else "";
-    if (std.mem.eql(u8, lang, "sql")) return run_popup.runSql(c.ed, false);
+fn runPython(c: Context) anyerror!void {
+    if (!python_ops.isPython(c.ed)) return c.ed.setMessage(.info, "not a Python file", .{});
+    try python_ops.runHere(c.ed);
+}
+
+/// Ctrl-Enter: a SQL file's statement (or selected lines); a Python file's
+/// SQL string at the cursor, else the script.
+fn runHere(c: Context) anyerror!void {
+    if (python_ops.isPython(c.ed)) return python_ops.runHere(c.ed);
+    if (sql_ops.isSql(c.ed)) return run_popup.runSql(c.ed, false);
+    c.ed.setMessage(.info, "nothing to run here (Ctrl-Enter runs SQL and Python files)", .{});
+}
+
+/// Insert-mode Ctrl-Enter: the same (you stay typing); in any other file it
+/// is Enter.
+fn runHereOrNewline(c: Context) anyerror!void {
+    if (python_ops.isPython(c.ed) or sql_ops.isSql(c.ed)) return runHere(c);
     const enter = find("completion_accept_or_newline") orelse return;
     try enter.run(c);
 }

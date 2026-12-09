@@ -655,15 +655,13 @@ pub fn runSql(ed: *Editor, whole: bool) !void {
         const last = t.lineOf(@max(ed.view.anchor, ed.view.cursor));
         code_motion.exitVisual(ed);
         break :blk t.slice(t.lineStart(first), t.lineEnd(last));
-    } else if (whole) all else blk: {
-        const here = sql.statementAt(all, ed.view.cursor);
-        if (std.mem.trim(u8, here, " \t\r\n;").len > 0) break :blk here;
-        // Just after a statement's `;` (it was typed a moment ago, or the
-        // cursor is at its line's end): that statement.
-        var p = ed.view.cursor;
-        while (p > 0 and std.ascii.isWhitespace(all[p - 1])) p -= 1;
-        break :blk if (p > 0 and all[p - 1] == ';') sql.statementAt(all, p - 1) else here;
-    };
+    } else if (whole) all else sql.statementNear(all, ed.view.cursor);
+    try runStatement(ed, statement, whole);
+}
+
+/// Runs `statement` on the project's database: its rows in the results
+/// grid, or with `whole` as a script in the run popup.
+pub fn runStatement(ed: *Editor, statement: []const u8, whole: bool) !void {
     if (std.mem.trim(u8, statement, " \t\r\n;").len == 0) return ed.setMessage(.info, "no statement here", .{});
     const folder = try after_typing.fileFolder(ed);
     defer ed.gpa.free(folder);

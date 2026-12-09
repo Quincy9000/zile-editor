@@ -41,6 +41,16 @@ pub fn statementAt(text: []const u8, pos: usize) []const u8 {
     return trimStatement(text[start..]);
 }
 
+/// `statementAt`, or just after a statement's `;` (it was typed a moment
+/// ago, or the cursor is at its line's end) that statement.
+pub fn statementNear(text: []const u8, pos: usize) []const u8 {
+    const here = statementAt(text, pos);
+    if (std.mem.trim(u8, here, " \t\r\n;").len > 0) return here;
+    var p = @min(pos, text.len);
+    while (p > 0 and std.ascii.isWhitespace(text[p - 1])) p -= 1;
+    return if (p > 0 and text[p - 1] == ';') statementAt(text, p - 1) else here;
+}
+
 fn trimStatement(s: []const u8) []const u8 {
     var t = std.mem.trim(u8, s, " \t\r\n");
     // Comment lines before it belong to the gap, not the statement.

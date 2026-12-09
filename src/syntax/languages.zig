@@ -6,6 +6,7 @@
 //! guarded (`Language.loading`); everything else here is main thread only.
 
 const std = @import("std");
+const embedded = @import("../sql/embedded.zig");
 const c = @import("tree_sitter");
 const grammars = @import("grammars");
 const highlight = @import("highlight.zig");
@@ -316,7 +317,8 @@ pub const InjectionQuery = struct {
 };
 
 pub const Predicate = struct {
-    kind: enum { eq, any_of, match },
+    /// `sql`: zile's own `#sql-string?`, a string literal that holds SQL.
+    kind: enum { eq, any_of, match, sql },
     negate: bool,
     capture: u32,
     values: []const []const u8,
@@ -330,6 +332,7 @@ pub const Predicate = struct {
                 if (std.mem.eql(u8, node_text, v)) break true;
             } else false,
             .match => if (p.regex) |re| re.isMatch(node_text) else true,
+            .sql => embedded.isSqlLiteral(node_text),
         };
         return result != p.negate;
     }
@@ -368,6 +371,10 @@ fn parsePredicates(ts: *c.TSQuery, pattern: u32) ![]Predicate {
         const negate = std.mem.startsWith(u8, name, "not-");
         const base = if (negate) name["not-".len..] else name;
 
+        if (std.mem.eql(u8, base, "sql-string?")) {
+            try out.append(alloc, .{ .kind = .sql, .negate = negate, .capture = args[1].value_id, .values = &.{} });
+            continue;
+        }
         var values: std.ArrayList([]const u8) = .empty;
         for (args[2..]) |a| {
             if (a.type == c.TSQueryPredicateStepTypeString) try values.append(alloc, stringValue(ts, a.value_id));

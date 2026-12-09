@@ -34,6 +34,10 @@ comptime {
     _ = @import("config/config.zig");
     _ = @import("config/settings.zig");
     _ = @import("sql/sql.zig");
+    _ = @import("sql/embedded.zig");
+    _ = @import("syntax/python_strings.zig");
+    _ = @import("editor/python_ops.zig");
+    _ = @import("tests/python.zig");
     _ = @import("git/patch.zig");
     _ = @import("editor/compare.zig");
     _ = @import("input/digraphs.zig");

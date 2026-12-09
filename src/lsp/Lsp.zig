@@ -187,6 +187,16 @@ const builtin_servers = [_]Server{
     .{ .languages = &.{.{ "lua", "lua" }}, .name = "lua-language-server", .command = &.{"lua-language-server"} },
     .{ .languages = &.{.{ "go", "go" }}, .name = "gopls", .command = &.{"gopls"} },
     .{
+        .languages = &.{.{ "python", "python" }},
+        .name = "basedpyright",
+        .command = &.{ "basedpyright-langserver", "--stdio" },
+        // Real mistakes, not every missing type (its own default): a
+        // project's pyproject.toml can still ask for more.
+        .settings =
+        \\{"basedpyright":{"analysis":{"typeCheckingMode":"standard","diagnosticMode":"openFilesOnly"}},"python":{}}
+        ,
+    },
+    .{
         .languages = &.{ .{ "javascript", "javascript" }, .{ "typescript", "typescript" }, .{ "tsx", "typescriptreact" } },
         .name = "vtsls",
         .command = &.{ "vtsls", "--stdio" },

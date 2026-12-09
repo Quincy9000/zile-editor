@@ -20,7 +20,8 @@ const grammars = [_]struct {
     .{ .name = "zig", .dep = "ts_zig", .extensions = &.{ "zig", "zon" }, .scanner = false, .highlights = &.{ .{}, .{ .path = "queries/zig.scm", .own = true } } },
     .{ .name = "c", .dep = "ts_c", .extensions = &.{ "c", "h" }, .scanner = false },
     .{ .name = "json", .dep = "ts_json", .extensions = &.{ "json", "jsonc", "json5", "webmanifest" }, .scanner = false },
-    .{ .name = "python", .dep = "ts_python", .extensions = &.{"py"}, .scanner = true },
+    // SQL in its strings is highlighted as SQL.
+    .{ .name = "python", .dep = "ts_python", .extensions = &.{"py"}, .scanner = true, .injections = .{ .path = "queries/python-injections.scm", .own = true } },
     .{ .name = "rust", .dep = "ts_rust", .extensions = &.{"rs"}, .scanner = true },
     .{ .name = "toml", .dep = "ts_toml", .extensions = &.{"toml"}, .scanner = true },
     .{ .name = "yaml", .dep = "ts_yaml", .extensions = &.{ "yaml", "yml" }, .scanner = true },

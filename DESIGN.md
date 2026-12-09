@@ -609,6 +609,23 @@ and flags; `queries/dockerfile-injections.scm` highlights the shell after
 `RUN`/`CMD`/`ENTRYPOINT` and in `RUN` heredocs as bash, each parsed on its own
 (`#set! injection.separate`) so one line's open quote can't colour the next.
 
+**Python** (tree-sitter-python): `.py` and `#!` python; `basedpyright`
+(`typeCheckingMode` "standard": mistakes, not every missing type; a
+project's `pyproject.toml` can ask for more); `ruff format` on save. Ctrl-Enter
+(`editor/python_ops.zig`, in insert mode too) with the cursor in a SQL string
+runs that SQL like a SQL file's statement, its rows in the results grid;
+anywhere else it runs the script in the run popup (open files saved first, not
+remembered in `SPC r`): `uv run --script` when it lists its packages
+(`# /// script`), `uv run` under a `uv.lock`, else the nearest `.venv` /
+`venv`'s Python up to the project's root, else `python3`. Strings that hold SQL
+(`sql/embedded.zig`: how a statement starts, not a sentence like "Select a
+file") are highlighted as SQL (`queries/python-injections.scm`, with zile's own
+`#sql-string?`). Strings in a row are one statement. Not run, with a message
+why: SQL the script puts together (f-string `{}`, `+`, `.format`), with
+placeholders (`%s`, `?`, `:id`, `$1`), and an `update` / `delete` without a
+`where` (the script may add it later). Not yet: table and column completion in
+these strings, debugging.
+
 **SQL** (tree-sitter-sql, pinned to its `gh-pages` commit: only that branch
 carries the generated parser): `.sql` `.psql` `.pgsql`, `--` comments,
 `pg_format` formatting. Ctrl-Enter in a SQL file runs the statement at the
