@@ -19,6 +19,7 @@ const smooth_scrolling = @import("editor/smooth_scrolling.zig");
 const run_popup = @import("editor/run_popup.zig");
 const picker_ops = @import("editor/picker_ops.zig");
 const borders = @import("editor/borders.zig");
+const scrollbar = @import("editor/scrollbar.zig");
 const resting = @import("editor/resting.zig");
 const row_model = @import("editor/row_model.zig");
 const mouse_ops = @import("editor/mouse_ops.zig");
@@ -354,6 +355,9 @@ fn handleMouse(ed: *Editor, font: *const Font) void {
             return;
         },
     };
+    if (clicked) {
+        if (scrollbar.press(ed, pos.x, pos.y)) return;
+    } else if (if (rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT)) scrollbar.drag(ed, pos.y) else scrollbar.release(ed)) return;
     if (borderMouse(ed, pos, clicked)) return;
     // A press that started on text: dragging selects, letting go copies.
     if (ed.mouse_drag != null and !clicked) {

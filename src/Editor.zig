@@ -423,6 +423,8 @@ cursor_rest: ?CursorRest = null,
 environ: ?*const std.process.Environ.Map = null,
 /// The window border being dragged with the mouse.
 border_drag: ?*Windows.Split = null,
+/// The scroll bar being dragged with the mouse.
+scroll_drag: ?@import("editor/scrollbar.zig").Drag = null,
 completion: ?Completion = null,
 /// The call the cursor is in (signature help), shown under its line while typing.
 signature: ?SignatureHelp = null,

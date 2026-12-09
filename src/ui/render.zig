@@ -20,6 +20,7 @@ const grid_view = @import("grid_view.zig");
 const chat_view = @import("chat_view.zig");
 const gfx = @import("gfx.zig");
 const hits = @import("hits.zig");
+const scrollbar = @import("../editor/scrollbar.zig");
 const window_ops = @import("../editor/window_ops.zig");
 const project_ops = @import("../editor/project_ops.zig");
 const inlay = @import("../editor/inlay.zig");
@@ -165,11 +166,14 @@ pub fn windowLayout(ed: *Editor, font: *const Font, w: *Editor.Windows.Window) L
     const text_h = @max(w.rect.h - header, 0);
     const pad = zenPadding(ed, font, w);
     const width = w.rect.w - 2 * pad;
+    // The last column is the scroll bar's, also while there is none: the
+    // text doesn't wrap anew when a file gets long enough for one.
+    const bar: f32 = if (scrollbar.hasColumn(ed, w)) font.cell_w else 0;
     return .{
         .gutter_cols = gutter_cols,
         .text_x = text_x,
         .rows = @max(@as(usize, @intFromFloat(text_h / font.cell_h)), 1),
-        .cols = @max(@as(usize, @intFromFloat(@max(width - text_x, 0) / font.cell_w)), 1),
+        .cols = @max(@as(usize, @intFromFloat(@max(width - text_x - bar, 0) / font.cell_w)), 1),
         .status_y = text_h,
         .width = width,
         .x0 = w.rect.x + pad,
@@ -180,7 +184,10 @@ pub fn windowLayout(ed: *Editor, font: *const Font, w: *Editor.Windows.Window) L
 pub fn draw(ed: *Editor, font: *const Font, theme: *const Theme, l: Layout) void {
     gfx.clear(theme.bg);
     hits.clear();
-    for (ed.window_list.items) |w| drawWindow(ed, font, theme, w);
+    for (ed.window_list.items) |w| {
+        drawWindow(ed, font, theme, w);
+        drawScrollbar(ed, theme, w);
+    }
     // Claude's conversation: above the box to tell it something, if open.
     if (ed.chat_panel.shown) chat_view.drawChat(ed, font, theme, l, panels.panelBottom(ed, l));
     if (ed.pad_panel.shown) chat_view.drawPads(ed, font, theme, l, panels.panelBottom(ed, l));
@@ -240,6 +247,15 @@ fn shortPath(ed: *Editor, path: []const u8) []const u8 {
     const base = std.mem.lastIndexOfScalar(u8, path, '/') orelse return path;
     const parent = std.mem.lastIndexOfScalar(u8, path[0..base], '/') orelse return path;
     return path[parent + 1 ..];
+}
+
+/// The thumb of `w`'s scroll bar, brighter while it is dragged.
+fn drawScrollbar(ed: *Editor, theme: *const Theme, w: *Editor.Windows.Window) void {
+    const b = scrollbar.barOf(ed, w) orelse return;
+    const held = if (ed.scroll_drag) |d| d.window == w else false;
+    // A little in from the edges (in the terminal, the whole cell).
+    const gap = @floor(b.w * 0.2);
+    rect(b.x + gap, b.thumb_y, b.w - 2 * gap, b.thumb_h, mix(theme.bg, theme.fg, if (held) 0.5 else 0.25));
 }
 
 /// One window: its header (when there are several), then its text, clipped

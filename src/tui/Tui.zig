@@ -25,6 +25,7 @@ const window_ops = @import("../editor/window_ops.zig");
 const run_popup = @import("../editor/run_popup.zig");
 const picker_ops = @import("../editor/picker_ops.zig");
 const borders = @import("../editor/borders.zig");
+const scrollbar = @import("../editor/scrollbar.zig");
 const resting = @import("../editor/resting.zig");
 const row_model = @import("../editor/row_model.zig");
 const mouse_ops = @import("../editor/mouse_ops.zig");
@@ -292,6 +293,12 @@ fn mouse(ed: *Editor, font: *const Font, m: input.Mouse) void {
             return;
         },
     };
+    if (switch (m.kind) {
+        .press => scrollbar.press(ed, x, y),
+        .drag => scrollbar.drag(ed, y),
+        .release => scrollbar.release(ed),
+        else => false,
+    }) return;
     const busy = switch (m.kind) {
         .drag => borders.borderDrag(ed, x, y - Grid.cell_h * 0.5),
         .release => borders.borderRelease(ed),

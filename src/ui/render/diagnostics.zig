@@ -102,12 +102,12 @@ test "terminal mode: a long diagnostic wraps under its line; resting the mouse o
     try ed.check_results.append(gpa, .{ .buffer = ed.buffer, .diags = diags, .libc = false });
     var grid: Grid = .{};
     defer grid.deinit(gpa);
-    try grid.resize(gpa, 50, 12);
+    try grid.resize(gpa, 51, 12);
     gfx.grid = &grid;
     defer gfx.grid = null;
     var font = Font.cells();
     const theme = Theme.get(ed.theme.index);
-    var l = prepare(&ed, &font, 50 * Grid.cell_w, 12 * Grid.cell_h);
+    var l = prepare(&ed, &font, 51 * Grid.cell_w, 12 * Grid.cell_h);
     draw(&ed, &font, theme, l);
     const row = struct {
         fn f(g: *const Grid, r: usize, out: []u8) []const u8 {
@@ -116,7 +116,7 @@ test "terminal mode: a long diagnostic wraps under its line; resting the mouse o
         }
     }.f;
     var buf: [64]u8 = undefined;
-    // The gutter is 5 cells: 45 for text.
+    // The gutter is 5 cells, the scroll bar's column one: 45 for text.
     try std.testing.expect(std.mem.endsWith(u8, row(&grid, 0, &buf), "const a = 1;   expected type 'u8', found"));
     try std.testing.expect(std.mem.endsWith(u8, row(&grid, 1, &buf), "    'comptime_int' because of reasons"));
     try std.testing.expect(std.mem.endsWith(u8, row(&grid, 2, &buf), "next"));
@@ -126,7 +126,7 @@ test "terminal mode: a long diagnostic wraps under its line; resting the mouse o
     // The mouse on the `a`, a moment: the whole message in a box.
     resting.mouseHover(&ed, .{ 0, 10 });
     ed.now = notifications.timeAfter(&ed, 500);
-    l = prepare(&ed, &font, 50 * Grid.cell_w, 12 * Grid.cell_h);
+    l = prepare(&ed, &font, 51 * Grid.cell_w, 12 * Grid.cell_h);
     draw(&ed, &font, theme, l);
     try std.testing.expect(std.mem.indexOf(u8, row(&grid, 1, &buf), "expected type 'u8', found") != null);
 }

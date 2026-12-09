@@ -380,7 +380,7 @@ test "zen mode: SPC t zen; the code in the middle, nothing beside it; splits hav
         }
     };
     try testing.expectEqual([2]usize{ 0, 100 }, Screen.drawn(&ed, &font, theme, &grid));
-    const cols = ed.view.cols;
+    const cols = ed.view.cols + 1; // (and the scroll bar's, which zen mode has not)
 
     try ed.feed("<Space>tzen<CR>");
     try testing.expect(ed.options.zen);

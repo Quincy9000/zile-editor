@@ -91,6 +91,7 @@ comptime {
     _ = @import("editor/row_model.zig");
     _ = @import("editor/resting.zig");
     _ = @import("editor/borders.zig");
+    _ = @import("tests/scrollbar.zig");
     _ = @import("editor/multicursor.zig");
     _ = @import("editor/run_popup.zig");
     _ = @import("editor/quickfix_list.zig");

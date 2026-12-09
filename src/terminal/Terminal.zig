@@ -200,6 +200,23 @@ pub fn scroll(t: *Terminal, delta: isize) void {
     _ = c.ghostty_terminal_scroll_viewport(t.vt, .{ .tag = c.GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA, .value = .{ .delta = delta } });
 }
 
+/// Where the view is: its first row, of `total` (the scrollback and the
+/// screen), `rows` of them in view.
+pub fn scrollPlace(t: *Terminal) struct { total: usize, top: usize, rows: usize } {
+    t.mutex.lockUncancelable(t.io);
+    defer t.mutex.unlock(t.io);
+    var s: c.GhosttyTerminalScrollbar = std.mem.zeroes(c.GhosttyTerminalScrollbar);
+    _ = c.ghostty_terminal_get(t.vt, c.GHOSTTY_TERMINAL_DATA_SCROLLBAR, &s);
+    return .{ .total = @intCast(s.total), .top = @intCast(s.offset), .rows = @intCast(s.len) };
+}
+
+/// Puts row `row` of the scrollback at the top of the view.
+pub fn scrollTo(t: *Terminal, row: usize) void {
+    t.mutex.lockUncancelable(t.io);
+    defer t.mutex.unlock(t.io);
+    _ = c.ghostty_terminal_scroll_viewport(t.vt, .{ .tag = c.GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW, .value = .{ .row = row } });
+}
+
 // ---------------------------------------------------------------------------
 // Input
 
@@ -449,6 +466,26 @@ test "runs a program, emulates its output, reports its exit code" {
     const text = try t.screenText(std.testing.allocator);
     defer std.testing.allocator.free(text);
     try std.testing.expectEqualStrings("hello\nred", text);
+}
+
+test "the scroll place: at the end, and anywhere it is put" {
+    const t = try create(std.testing.allocator, std.testing.io, .{
+        .argv = &.{ "/bin/sh", "-c", "for i in $(seq 50); do echo row$i; done" },
+        .cwd = "/",
+        .cols = 40,
+        .rows = 5,
+        .wake = noWake,
+    });
+    defer t.destroy();
+    t.waitExit();
+    const end = t.scrollPlace();
+    try std.testing.expectEqual(5, end.rows);
+    try std.testing.expect(end.total > 50);
+    try std.testing.expectEqual(end.total - 5, end.top);
+    t.scrollTo(10);
+    try std.testing.expectEqual(10, t.scrollPlace().top);
+    t.scrollTo(end.total - 5);
+    try std.testing.expectEqual(end.top, t.scrollPlace().top);
 }
 
 test "keys reach the program" {
