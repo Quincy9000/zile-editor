@@ -745,6 +745,7 @@ pub fn tick(ed: *Editor) void {
     run_popup.keepPromptOneLine(ed);
     state_files.keepUndoHistories(ed);
     state_files.tickZigChecks(ed);
+    state_files.tickSaves(ed);
     file_ops.tickSaveChain(ed);
     if (ed.replace) |r| r.poll();
     claude_chat.tick(ed);

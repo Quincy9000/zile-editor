@@ -173,18 +173,24 @@ pub fn drawCompletion(ed: *Editor, font: *const Font, theme: *const Theme, l: La
     const at = cellPos(ed, font, l, @min(c.word_start + c.lead, ed.view.cursor)) orelse return;
     const max_rows = 10;
     const rows = @min(c.shown.items.len, max_rows);
-    // Scroll so the selection is visible.
-    const first = if (c.selected >= max_rows) c.selected + 1 - max_rows else 0;
+    // Scrolled only as far as keeps the selection in view.
+    const first = c.scrollTo(max_rows);
     var label_w: usize = 1;
     var detail_w: usize = 0;
+    // What each one is (fn, var, type...), in a column of its own before
+    // the names, which stay under the word being typed.
+    var tag_w: usize = 0;
     for (c.shown.items[first .. first + rows]) |i| {
         label_w = @max(label_w, cells(c.items[i].label));
         detail_w = @max(detail_w, cells(c.items[i].detail));
+        tag_w = @max(tag_w, Completion.kindTag(c.items[i]).len);
     }
     label_w = @min(label_w, 40);
     detail_w = @min(detail_w, 40);
-    const cols = label_w + (if (detail_w > 0) detail_w + 2 else 0) + 2;
-    const box = popupBoxUnder(font, theme, l, at.x - font.cell_w, at.y, sig_below, cols, rows);
+    const tag_cols = if (tag_w > 0) tag_w + 1 else 0;
+    const cols = tag_cols + label_w + (if (detail_w > 0) detail_w + 2 else 0) + 2;
+    const box = popupBoxUnder(font, theme, l, at.x - font.cell_w * @as(f32, @floatFromInt(tag_cols + 1)), at.y, sig_below, cols, rows);
+    const label_x = box.x + font.cell_w * @as(f32, @floatFromInt(tag_cols + 1));
     hits.scrollArea(box.x, box.y, @as(f32, @floatFromInt(cols)) * font.cell_w, @as(f32, @floatFromInt(rows)) * font.cell_h, .completion);
     for (c.shown.items[first .. first + rows], first..) |i, row| {
         const item = c.items[i];
@@ -193,9 +199,11 @@ pub fn drawCompletion(ed: *Editor, font: *const Font, theme: *const Theme, l: La
         if (row == c.selected) {
             rect(box.x, y, @as(f32, @floatFromInt(cols)) * font.cell_w, font.cell_h, theme.selection_bg);
         }
-        _ = font.drawText(clip(item.label, label_w), box.x + font.cell_w, y, theme.fg);
+        const tag = Completion.kindTag(item);
+        if (tag.len > 0) _ = font.drawText(tag, box.x + font.cell_w, y, kindColor(theme, item));
+        _ = font.drawText(clip(item.label, label_w), label_x, y, theme.fg);
         if (item.detail.len > 0) {
-            const dx = box.x + @as(f32, @floatFromInt(label_w + 3)) * font.cell_w;
+            const dx = label_x + @as(f32, @floatFromInt(label_w + 2)) * font.cell_w;
             _ = font.drawText(clip(item.detail, detail_w), dx, y, theme.status_dim);
         }
     }
@@ -204,6 +212,21 @@ pub fn drawCompletion(ed: *Editor, font: *const Font, theme: *const Theme, l: La
 
 /// The selected suggestion's documentation, beside the list (on the side
 /// with room for it; none when neither has).
+/// The color of an item's kind tag: that of such a thing in the code.
+fn kindColor(theme: *const Theme, item: Completion.Item) Theme.Color {
+    if (item.user_snippet or item.markup or item.from_buffer) return theme.status_dim;
+    return theme.syntax.get(switch (item.kind) {
+        2, 3, 4 => .function,
+        5, 10 => .property,
+        7, 8, 13, 22, 25 => .type,
+        9 => .module,
+        14 => .keyword,
+        11, 12, 20, 21 => .constant,
+        6 => .parameter,
+        else => return theme.status_dim,
+    });
+}
+
 fn drawCompletionDoc(c: *Completion, font: *const Font, theme: *const Theme, l: Layout, list_x: f32, list_y: f32, list_cols: usize) void {
     const text = c.docText();
     if (text.len == 0) return;

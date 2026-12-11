@@ -1,8 +1,8 @@
 //! Languages without recompiling: `$XDG_CONFIG_HOME/zile/languages.toml`
 //! (`~/.config/zile/languages.toml`) describes them, and their grammars are
-//! shared libraries in `$XDG_DATA_HOME/zile/grammars/<name>/`
+//! plugins in `$XDG_DATA_HOME/zile/grammars/<name>/`
 //! (`~/.local/share/zile/...`), built by `zile --grammar install`
-//! (`grammars.zig`) and opened at startup.
+//! (`grammars.zig`) and opened when a file needs them (`languages.zig`).
 //!
 //!     [[language]]
 //!     name = "lua"
@@ -13,8 +13,8 @@
 //!     server = ["lua-language-server"]   # or { command = [...], language-id = "..." }
 //!     grammar = { url = "https://github.com/tree-sitter-grammars/tree-sitter-lua", rev = "v0.4.0" }
 //!
-//! A built-in language can be listed too, to add extensions or change its
-//! settings (a `grammar` there replaces the built-in one). Any language's
+//! A language zile comes with can be listed too, to add extensions or change
+//! its settings (a `grammar` there is used in place of zile's own plugin). Any language's
 //! highlighting can be replaced by `~/.config/zile/queries/<name>/highlights.scm`.
 //!
 //! Everything loaded lives for the whole process.
@@ -22,7 +22,6 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
-const c = @import("tree_sitter");
 const toml = @import("toml.zig");
 const languages = @import("../syntax/languages.zig");
 const comment = @import("../core/comment.zig");
@@ -151,7 +150,7 @@ fn applySettings(a: Allocator, name: []const u8, t: *toml.Table, problems: *std.
 /// What `load` found wrong, for the editor to show.
 pub const Report = struct { problems: []const []const u8 = &.{} };
 
-/// Reads the config, opens the grammars it names, and applies query
+/// Reads the config, adds the languages it names, and applies query
 /// overrides. Call once, before any file opens.
 pub fn load(io: Io) Report {
     var problems: std.ArrayList([]const u8) = .empty;
@@ -162,29 +161,27 @@ pub fn load(io: Io) Report {
 fn loadInner(io: Io, problems: *std.ArrayList([]const u8)) !void {
     const cfg = dir(arena, .config, "languages.toml") orelse return;
     const entries = try readEntries(arena, io, cfg, problems);
-    const grammars_dir = dir(arena, .data, "grammars");
     for (entries) |e| {
-        // A grammar of its own, built by `zile --grammar install`.
-        var opened = false;
-        if (grammars_dir) |gd| {
-            const so = try std.fs.path.join(arena, &.{ gd, e.name, "parser.so" });
-            if (Io.Dir.cwd().access(io, so, .{})) |_| {
-                openGrammar(io, e, gd, so) catch |err| {
-                    try problems.append(arena, try std.fmt.allocPrint(arena, "{s} grammar: {s}", .{ e.name, @errorName(err) }));
-                };
-                opened = true;
-            } else |_| if (e.grammar_url != null and languages.byName(e.name) == null) {
-                try problems.append(arena, try std.fmt.allocPrint(arena, "{s}: grammar not built yet (run `zile --grammar install {s}`)", .{ e.name, e.name }));
+        if (languages.byName(e.name)) |lang| {
+            // One zile knows: more extensions (the config's first), and
+            // its entry point if the grammar is one of your own.
+            if (e.extensions) |exts| {
+                const merged = try arena.alloc([]const u8, lang.extensions.len + exts.len);
+                @memcpy(merged[0..exts.len], exts);
+                @memcpy(merged[exts.len..], lang.extensions);
+                lang.extensions = merged;
             }
+            lang.symbol = e.symbol;
+            continue;
         }
-        // More extensions for a built-in language (a grammar just opened
-        // has them already).
-        if (!opened) if (e.extensions) |exts| if (languages.byName(e.name)) |lang| {
-            const merged = try arena.alloc([]const u8, lang.extensions.len + exts.len);
-            @memcpy(merged[0..exts.len], exts);
-            @memcpy(merged[exts.len..], lang.extensions);
-            lang.extensions = merged;
+        // A new one: its grammar is opened when a file needs it.
+        const lang = languages.register(.{ .name = e.name, .extensions = e.extensions orelse &.{}, .symbol = e.symbol }) catch {
+            try problems.append(arena, try std.fmt.allocPrint(arena, "{s}: too many languages", .{e.name}));
+            continue;
         };
+        if (e.grammar_url != null and languages.pluginFolder(lang) == null) {
+            try problems.append(arena, try std.fmt.allocPrint(arena, "{s}: grammar not built yet (run `zile --grammar install {s}`)", .{ e.name, e.name }));
+        }
     }
     // Highlight queries of your own, for any language.
     for (languages.all()) |*lang| {
@@ -192,32 +189,11 @@ fn loadInner(io: Io, problems: *std.ArrayList([]const u8)) !void {
         const path = try std.fs.path.join(arena, &.{ q, lang.name, "highlights.scm" });
         const src = Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(4 << 20)) catch continue;
         lang.highlights_source = src;
+        lang.own_highlights = true;
         lang.query = null;
         lang.query_failed = false;
         if (languages.checkQuery(lang)) |why| try problems.append(arena, try std.fmt.allocPrint(arena, "{s}: {s}", .{ path, why }));
     }
-}
-
-pub const GrammarError = error{ OpenFailed, NoEntryPoint, IncompatibleVersion, TooManyLanguages, OutOfMemory };
-
-/// Opens a grammar's `parser.so` and registers its language (its queries
-/// from the grammar folder).
-fn openGrammar(io: Io, e: Entry, grammars_dir: []const u8, so: []const u8) GrammarError!void {
-    var lib = std.DynLib.open(so) catch return error.OpenFailed;
-    const symbol = try std.fmt.allocPrintSentinel(arena, "tree_sitter_{s}", .{e.symbol}, 0);
-    const entry = lib.lookup(*const fn () callconv(.c) *const c.TSLanguage, symbol) orelse {
-        lib.close();
-        return error.NoEntryPoint;
-    };
-    if (!languages.abiOk(entry())) {
-        lib.close();
-        return error.IncompatibleVersion;
-    }
-    // The library stays open for good.
-    const hl_path = try std.fs.path.join(arena, &.{ grammars_dir, e.name, "queries", "highlights.scm" });
-    const highlights = Io.Dir.cwd().readFileAlloc(io, hl_path, arena, .limited(4 << 20)) catch "";
-    const exts = e.extensions orelse if (languages.byName(e.name)) |old| old.extensions else &.{};
-    _ = try languages.register(.{ .name = e.name, .extensions = exts, .highlights_source = highlights, .ts = entry });
 }
 
 test "entries and settings from a config" {

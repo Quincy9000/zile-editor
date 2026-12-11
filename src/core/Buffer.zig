@@ -84,6 +84,15 @@ center_on_show: bool = false,
 /// Times written to disk; the editor keeps the undo history on disk in
 /// step (`undo_kept` is the count it last did that for).
 saves: u64 = 0,
+/// A save of the text as it was a moment ago, being written by a thread
+/// of its own (`saveInBackground`), until `finishSave` takes its result.
+saving: ?*SaveJob = null,
+/// The `edit_version` the last finished background save wrote.
+saved_version: u64 = 0,
+/// A save asked for by hand that went to the background: the
+/// `edit_version` it was asked at, until a save of that text (or a later
+/// one) has ended and been reported.
+save_asked: ?u64 = null,
 undo_kept: u64 = 0,
 /// Code lens: a line of the server's notes (`3 references`) shown above a
 /// line, sorted by line. Kept until the next answer replaces them.
@@ -99,7 +108,6 @@ checked: u64 = std.math.maxInt(u64),
 /// Editor.use_counter when last shown, for most-recently-used ordering.
 last_used: u64 = 0,
 
-const max_file_size = 512 * 1024 * 1024;
 /// Binary files larger than this aren't opened as hex (the dump is four
 /// times the size).
 const max_hex_size = 16 * 1024 * 1024;
@@ -111,11 +119,13 @@ pub fn initEmpty(gpa: Allocator) Allocator.Error!Buffer {
 }
 
 /// Opens `path`. A missing file gives an empty buffer that will create it on save.
+/// There is no limit on its size: the text is held whole in memory, and a
+/// very large file is only slower to work in.
 pub fn load(gpa: Allocator, io: Io, path: []const u8) !Buffer {
     const owned_path = try gpa.dupe(u8, path);
     errdefer gpa.free(owned_path);
 
-    const raw = Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(max_file_size)) catch |err| switch (err) {
+    const raw = Io.Dir.cwd().readFileAlloc(io, path, gpa, .unlimited) catch |err| switch (err) {
         error.FileNotFound => {
             var b = try initEmpty(gpa);
             b.path = owned_path;
@@ -191,6 +201,8 @@ pub fn clearLenses(b: *Buffer, gpa: Allocator) void {
 }
 
 pub fn deinit(b: *Buffer, gpa: Allocator) void {
+    // (Its thread reads the text's chunks: it ends first.)
+    _ = b.finishSave(gpa);
     b.clearLenses(gpa);
     b.lenses.deinit(gpa);
     b.text.deinit(gpa);
@@ -298,38 +310,16 @@ pub fn displayName(b: *const Buffer) []const u8 {
 pub const SaveError = error{ NoPath, InvalidHex } || Allocator.Error || Io.Dir.CreateFileAtomicError ||
     Io.File.Writer.Error || Io.File.Atomic.ReplaceError;
 
-/// Writes the buffer atomically (temp file + rename), keeping the file's
-/// permissions. Returns the number of bytes written.
-pub fn save(b: *Buffer, gpa: Allocator, io: Io) SaveError!usize {
-    const path = b.path orelse return error.NoPath;
-    defer b.saves += 1;
+/// Writes `pieces` (anything with `next() ?[]const u8`) to `path`
+/// atomically (temp file + rename), keeping the file's permissions; line
+/// ends as CRLF if `crlf`, and a last one added if `final_newline`. Returns
+/// the number of bytes written. Any thread.
+fn writeOut(gpa: Allocator, io: Io, path: []const u8, pieces: anytype, crlf: bool, final_newline: bool) SaveError!usize {
     const dir = Io.Dir.cwd();
-
     const permissions: Io.File.Permissions = if (dir.statFile(io, path, .{})) |st|
         st.permissions
     else |_|
         .default_file;
-
-    var out: std.ArrayList(u8) = .empty;
-    defer out.deinit(gpa);
-    const body = b.text.slice(0, b.text.len());
-    if (b.hex) {
-        // The bytes the hex stands for.
-        const bytes = try hexdump.parse(gpa, body);
-        defer gpa.free(bytes);
-        try out.appendSlice(gpa, bytes);
-    } else if (b.crlf) {
-        try out.ensureTotalCapacity(gpa, body.len + b.text.lineCount() + 2);
-        for (body) |c| {
-            if (c == '\n') out.appendAssumeCapacity('\r');
-            out.appendAssumeCapacity(c);
-        }
-    } else {
-        try out.appendSlice(gpa, body);
-    }
-    if (b.final_newline and b.text.len() > 0) {
-        try out.appendSlice(gpa, if (b.crlf) "\r\n" else "\n");
-    }
 
     var af = try dir.createFileAtomic(io, path, .{
         .permissions = permissions,
@@ -337,13 +327,163 @@ pub fn save(b: *Buffer, gpa: Allocator, io: Io) SaveError!usize {
         .replace = true,
     });
     defer af.deinit(io);
-    try af.file.writeStreamingAll(io, out.items);
+
+    // Piece by piece as the text holds it: no second copy of a large file
+    // is made to write it.
+    var written: usize = 0;
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(gpa);
+    while (pieces.next()) |piece| {
+        var bytes = piece;
+        if (crlf) {
+            out.clearRetainingCapacity();
+            try out.ensureTotalCapacity(gpa, piece.len * 2);
+            for (piece) |c| {
+                if (c == '\n') out.appendAssumeCapacity('\r');
+                out.appendAssumeCapacity(c);
+            }
+            bytes = out.items;
+        }
+        try af.file.writeStreamingAll(io, bytes);
+        written += bytes.len;
+    }
+    if (final_newline) {
+        const end: []const u8 = if (crlf) "\r\n" else "\n";
+        try af.file.writeStreamingAll(io, end);
+        written += end.len;
+    }
     try af.replace(io);
+    return written;
+}
+
+/// One piece: bytes already in one place.
+const Whole = struct {
+    bytes: ?[]const u8,
+
+    fn next(w: *Whole) ?[]const u8 {
+        defer w.bytes = null;
+        return w.bytes;
+    }
+};
+
+/// Writes the buffer atomically (temp file + rename), keeping the file's
+/// permissions. Returns the number of bytes written.
+pub fn save(b: *Buffer, gpa: Allocator, io: Io) SaveError!usize {
+    const path = b.path orelse return error.NoPath;
+    // A background save still writing wrote an older text: it ends first,
+    // so this one is the file's last word.
+    _ = b.finishSave(gpa);
+    defer b.saves += 1;
+
+    var written: usize = 0;
+    if (b.hex) {
+        // The bytes the hex stands for.
+        const bytes = try hexdump.parse(gpa, b.text.slice(0, b.text.len()));
+        defer gpa.free(bytes);
+        var whole: Whole = .{ .bytes = bytes };
+        written = try writeOut(gpa, io, path, &whole, false, false);
+    } else {
+        var pieces = b.text.pieces();
+        written = try writeOut(gpa, io, path, &pieces, b.crlf, b.final_newline and b.text.len() > 0);
+    }
 
     b.modified = false;
     b.history.markSaved();
-    b.disk_mtime = if (dir.statFile(io, path, .{})) |st| st.mtime else |_| null;
-    return out.items.len;
+    b.disk_mtime = if (Io.Dir.cwd().statFile(io, path, .{})) |st| st.mtime else |_| null;
+    return written;
+}
+
+/// A save on a thread of its own: the text as it was when it began
+/// (`Text.Snapshot`), written while the buffer goes on being edited.
+pub const SaveJob = struct {
+    gpa: Allocator,
+    io: Io,
+    path: []u8,
+    snapshot: *Text.Snapshot,
+    crlf: bool,
+    final_newline: bool,
+    /// What the snapshot is of: the undo step and the edit count then.
+    node: u32,
+    version: u64,
+    wake: *const fn () void,
+    thread: std.Thread = undefined,
+    /// Set by the thread: `result` is in.
+    done: std.atomic.Value(bool) = .init(false),
+    result: SaveError!usize = 0,
+
+    fn run(job: *SaveJob) void {
+        job.result = writeOut(job.gpa, job.io, job.path, job.snapshot, job.crlf, job.final_newline);
+        job.snapshot.reading.store(false, .release);
+        job.done.store(true, .release);
+        job.wake();
+    }
+};
+
+pub const BackgroundSaveError = error{ NoPath, HexBuffer } || Allocator.Error || std.Thread.SpawnError;
+
+/// Starts writing the buffer as it is now on a thread of its own and
+/// returns at once: for a file large enough that writing it is felt. The
+/// buffer can be edited meanwhile (it stays `modified` until `finishSave`
+/// has the result; `wake` is called, on that thread, when there is one).
+/// Nothing new is started while one is still being written.
+pub fn saveInBackground(b: *Buffer, gpa: Allocator, io: Io, wake: *const fn () void) BackgroundSaveError!void {
+    if (b.saving != null) return;
+    const path = b.path orelse return error.NoPath;
+    if (b.hex) return error.HexBuffer;
+
+    const job = try gpa.create(SaveJob);
+    errdefer gpa.destroy(job);
+    const owned_path = try gpa.dupe(u8, path);
+    errdefer gpa.free(owned_path);
+    const snapshot = b.text.snapshot(gpa) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Busy => unreachable, // only a save takes one, and none is running
+    };
+    errdefer {
+        snapshot.reading.store(false, .release);
+        snapshot.release(gpa, &b.text);
+    }
+    job.* = .{
+        .gpa = gpa,
+        .io = io,
+        .path = owned_path,
+        .snapshot = snapshot,
+        .crlf = b.crlf,
+        .final_newline = b.final_newline and b.text.len() > 0,
+        .node = b.history.current,
+        .version = b.edit_version,
+        .wake = wake,
+    };
+    job.thread = try std.Thread.spawn(.{}, SaveJob.run, .{job});
+    b.saving = job;
+}
+
+/// Whether a background save has its result ready for `finishSave`.
+pub fn saveDone(b: *const Buffer) bool {
+    const job = b.saving orelse return false;
+    return job.done.load(.acquire);
+}
+
+/// Takes the result of the background save, waiting for it if it is still
+/// writing: the bytes written, or why not; null if none was running. What
+/// was written is the text of when it began, so the buffer is unmodified
+/// only if nothing was changed since.
+pub fn finishSave(b: *Buffer, gpa: Allocator) ?(SaveError!usize) {
+    const job = b.saving orelse return null;
+    b.saving = null;
+    job.thread.join();
+    job.snapshot.release(gpa, &b.text);
+    defer {
+        gpa.free(job.path);
+        gpa.destroy(job);
+    }
+    const written = job.result catch |err| return err;
+    b.saves += 1;
+    b.saved_version = job.version;
+    b.history.saved = job.node;
+    if (b.edit_version == job.version) b.modified = false;
+    b.disk_mtime = if (Io.Dir.cwd().statFile(job.io, job.path, .{})) |st| st.mtime else |_| null;
+    return written;
 }
 
 const testing = std.testing;
@@ -373,6 +513,78 @@ test "load strips final newline and CRLF, save restores them" {
     const saved = try tmp.dir.readFileAlloc(io, "a.txt", gpa, .limited(1024));
     defer gpa.free(saved);
     try testing.expectEqualStrings("one\r\ntwo\r\nthree\r\n", saved);
+}
+
+test "background save: writes the text as it was, and edits go on meanwhile" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const saved_sizes = .{ Text.target_chunk, Text.max_chunk };
+    defer {
+        Text.target_chunk, Text.max_chunk = saved_sizes;
+    }
+    Text.target_chunk, Text.max_chunk = .{ 64, 128 };
+
+    var src: std.ArrayList(u8) = .empty;
+    defer src.deinit(gpa);
+    for (0..2000) |i| try src.print(gpa, "row {d}\n", .{i});
+    try tmp.dir.writeFile(io, .{ .sub_path = "big.txt", .data = src.items });
+    var path_buf: [Io.Dir.max_path_bytes]u8 = undefined;
+    const dir_len = try tmp.dir.realPath(io, &path_buf);
+    const path = try std.fmt.allocPrint(gpa, "{s}/big.txt", .{path_buf[0..dir_len]});
+    defer gpa.free(path);
+
+    var b = try load(gpa, io, path);
+    defer b.deinit(gpa);
+    const nothing = struct {
+        fn wake() void {}
+    }.wake;
+
+    // Nothing running: nothing to finish.
+    try testing.expectEqual(null, b.finishSave(gpa));
+
+    try b.insert(gpa, 0, "first\n");
+    b.modified = true;
+    try b.saveInBackground(gpa, io, nothing);
+    // Edited while it is written (or after: the file is the same either way).
+    try b.insert(gpa, 0, "second\n");
+    b.delete(b.text.len() - 9, b.text.len());
+    try b.saveInBackground(gpa, io, nothing); // one at a time: not a second
+    const written = try b.finishSave(gpa).?;
+    try testing.expectEqual("first\n".len + src.items.len, written);
+    {
+        const on_disk = try tmp.dir.readFileAlloc(io, "big.txt", gpa, .limited(1 << 20));
+        defer gpa.free(on_disk);
+        try testing.expect(std.mem.startsWith(u8, on_disk, "first\nrow 0\n"));
+        try testing.expect(std.mem.endsWith(u8, on_disk, "row 1999\n"));
+        try testing.expectEqual(written, on_disk.len);
+    }
+    // Changed since: still to be saved.
+    try testing.expect(b.modified);
+    try testing.expect(b.saved_version != b.edit_version);
+
+    // Nothing changed since this one began: clean when it ends.
+    try b.saveInBackground(gpa, io, nothing);
+    _ = try b.finishSave(gpa).?;
+    try testing.expectEqual(b.edit_version, b.saved_version);
+    {
+        const on_disk = try tmp.dir.readFileAlloc(io, "big.txt", gpa, .limited(1 << 20));
+        defer gpa.free(on_disk);
+        try testing.expect(std.mem.startsWith(u8, on_disk, "second\nfirst\nrow 0\n"));
+        try testing.expect(std.mem.endsWith(u8, on_disk, "row 1998\n"));
+    }
+
+    // A plain save waits for one still writing, and has the last word.
+    try b.insert(gpa, 0, "third\n");
+    try b.saveInBackground(gpa, io, nothing);
+    try b.insert(gpa, 0, "fourth\n");
+    _ = try b.save(gpa, io);
+    try testing.expectEqual(null, b.saving);
+    const on_disk = try tmp.dir.readFileAlloc(io, "big.txt", gpa, .limited(1 << 20));
+    defer gpa.free(on_disk);
+    try testing.expect(std.mem.startsWith(u8, on_disk, "fourth\nthird\nsecond\n"));
 }
 
 test "missing file opens empty" {

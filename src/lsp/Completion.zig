@@ -49,7 +49,38 @@ pub const Item = struct {
     raw: []const u8 = "",
     /// The server was asked for the rest of it (once).
     resolved: bool = false,
+    /// The server's `CompletionItemKind` (0 when it gives none, and for our
+    /// own items): what `kindTag` names.
+    kind: i64 = 0,
 };
+
+/// What the list says an item is, in a few letters, before its name: a
+/// function, a variable, a type... "" when there is nothing to say.
+pub fn kindTag(item: Item) []const u8 {
+    if (item.user_snippet) return "snip";
+    if (item.markup) return "tag";
+    if (item.from_buffer) return "word";
+    return switch (item.kind) {
+        2, 3, 4 => "fn",
+        5, 10 => "field",
+        6 => "var",
+        7, 8, 22, 25 => "type",
+        9 => "mod",
+        11, 12 => "value",
+        13 => "enum",
+        14 => "kw",
+        15 => "snip",
+        16 => "color",
+        17 => "file",
+        18 => "ref",
+        19 => "dir",
+        20 => "case",
+        21 => "const",
+        23 => "event",
+        24 => "op",
+        else => "",
+    };
+}
 
 /// What a `CompletionItemKind` is called, for a server that says nothing
 /// else about an item in its list (the TypeScript server: the signature
@@ -91,6 +122,8 @@ word_start: usize,
 /// Indices into `items` that match, best first.
 shown: std.ArrayList(u32) = .empty,
 selected: usize = 0,
+/// The first row of `shown` the list shows (see `scrollTo`).
+top: usize = 0,
 /// Where on the line the server says the replaced text starts (byte column
 /// of the items' `textEdit` range), when it says. It knows better than a
 /// guess from the text: zls completes `@import` from after the `@`.
@@ -176,6 +209,7 @@ pub fn fromJson(gpa: Allocator, result: std.json.Value, word_start: usize) !Comp
         const said = Lsp.str(Lsp.field(it, "detail")) orelse "";
         const kind = if (Lsp.field(it, "kind")) |k| (if (k == .integer) k.integer else 0) else 0;
         try items.append(a, .{
+            .kind = kind,
             .brings = brings,
             .raw = if (brings or has_data) try std.json.Stringify.valueAlloc(a, it, .{}) else "",
             .label = try a.dupe(u8, label),
@@ -195,6 +229,17 @@ pub fn fromJson(gpa: Allocator, result: std.json.Value, word_start: usize) !Comp
     }
     c.items = try items.toOwnedSlice(a);
     return c;
+}
+
+/// The first row to show in a list of `max_rows` rows: the selection moves
+/// inside the list, which only scrolls when it would leave by the top or
+/// the bottom.
+pub fn scrollTo(c: *Completion, max_rows: usize) usize {
+    const rows = @min(c.shown.items.len, max_rows);
+    if (c.selected < c.top) c.top = c.selected;
+    if (c.selected >= c.top + rows) c.top = c.selected + 1 - rows;
+    c.top = @min(c.top, c.shown.items.len - rows);
+    return c.top;
 }
 
 /// Adds the words of the file itself that the server did not offer, after
@@ -462,6 +507,39 @@ pub fn move(c: *Completion, delta: isize) void {
     const n: isize = @intCast(c.shown.items.len);
     if (n == 0) return;
     c.selected = @intCast(@mod(@as(isize, @intCast(c.selected)) + delta, n));
+}
+
+test "each item says what it is: a function, a variable, a type" {
+    const json =
+        \\{"items":[{"label":"run","kind":3},{"label":"count","kind":6},{"label":"Writer","kind":22},{"label":"max","kind":21},{"label":"len","kind":5},{"label":"plain"}]}
+    ;
+    const gpa = std.testing.allocator;
+    var parsed = try std.json.parseFromSlice(std.json.Value, gpa, json, .{});
+    defer parsed.deinit();
+    var c = try fromJson(gpa, parsed.value, 0);
+    defer c.deinit(gpa);
+    const want = [_][]const u8{ "fn", "var", "type", "const", "field", "" };
+    for (want, c.items) |w, item| try std.testing.expectEqualStrings(w, kindTag(item));
+}
+
+test "the list scrolls only when the selection reaches its top or bottom" {
+    const gpa = std.testing.allocator;
+    var c: Completion = .{ .arena = .init(gpa), .items = &.{}, .word_start = 0 };
+    defer c.shown.deinit(gpa);
+    for (0..30) |i| try c.shown.append(gpa, @intCast(i));
+    const steps = [_][2]usize{
+        .{ 0, 0 }, .{ 9, 0 }, .{ 10, 1 }, .{ 15, 6 }, // down: scrolls past the bottom row
+        .{ 14, 6 }, .{ 6, 6 }, .{ 5, 5 }, // up: moves inside, then scrolls at the top row
+        .{ 12, 5 }, .{ 14, 5 }, .{ 15, 6 }, // and down again the same
+        .{ 29, 20 }, .{ 0, 0 }, // wrapping to either end
+    };
+    for (steps) |st| {
+        c.selected = st[0];
+        try std.testing.expectEqual(st[1], c.scrollTo(10));
+    }
+    c.shown.shrinkRetainingCapacity(4); // filtered down to fewer rows than it had scrolled
+    c.selected = 0;
+    try std.testing.expectEqual(0, c.scrollTo(10));
 }
 
 test "filtering ranks prefix matches first" {

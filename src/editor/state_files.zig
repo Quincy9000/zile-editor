@@ -115,13 +115,51 @@ pub fn focusLost(ed: *Editor) void {
     for (ed.buffers.items) |b| autosave(ed, b);
 }
 
+/// A file larger than this is saved by a thread of its own
+/// (`Buffer.saveInBackground`), autosaved or by hand: writing it takes long
+/// enough to be felt. Up to here it is some milliseconds, done on the spot.
+pub const autosave_inline_most: usize = 8 * 1024 * 1024;
+
 pub fn autosave(ed: *Editor, b: *Buffer) void {
     if (!ed.options.autosave or !b.modified or b.path == null or ed.multi.replaying) return;
     // Claude's proposals are reviewed, not saved behind your back.
     if (ed.claude) |c| if (c.diffFor(b) != null) return;
     if (!bufferAlive(ed, b)) return;
+    if (b.text.len() > autosave_inline_most and !b.hex) {
+        // (One is still writing: `tickSaves` starts the next when it ends.)
+        if (b.saveInBackground(ed.gpa, ed.io, ed.wake_fn)) |_| return else |_| {}
+        // No thread to be had: written here after all.
+    }
     _ = b.save(ed.gpa, ed.io) catch return;
     if (lsp_ops.lspFor(ed, b)) |l| l.didSave(b);
+}
+
+/// Background saves that have ended: their results taken, and what was
+/// changed while one was writing saved in its turn.
+pub fn tickSaves(ed: *Editor) void {
+    for (ed.buffers.items) |b| {
+        if (!b.saveDone()) continue;
+        const result = b.finishSave(ed.gpa) orelse continue;
+        const written = result catch |err| {
+            b.save_asked = null;
+            ed.setMessage(.err, "could not save \"{s}\": {s}", .{ b.displayName(), @errorName(err) });
+            continue;
+        };
+        if (lsp_ops.lspFor(ed, b)) |l| l.didSave(b);
+        if (b.save_asked) |asked| {
+            // Asked for by hand while an older text was being written: the
+            // text it was asked of is written next, and reported then.
+            if (b.saved_version < asked) {
+                if (b.saveInBackground(ed.gpa, ed.io, ed.wake_fn)) |_| continue else |_| {}
+            }
+            b.save_asked = null;
+            @import("file_ops.zig").savedInBackground(ed, b, written);
+        }
+        // Changed meanwhile: saved again, unless it is being typed in (that
+        // is saved when insert mode is left).
+        const typing = b == ed.buffer and ed.mode != .normal;
+        if (b.modified and b.edit_version != b.saved_version and !typing) autosave(ed, b);
+    }
 }
 
 pub fn bufferAlive(ed: *const Editor, b: *const Buffer) bool {

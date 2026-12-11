@@ -24,18 +24,22 @@ const run_popup = @import("run_popup.zig");
 const claude_chat = @import("claude_chat.zig");
 const Chat = @import("../ai/Chat.zig");
 const git_ops = @import("git_ops.zig");
+const disk_watch = @import("disk_watch.zig");
 const lsp_ops = @import("lsp_ops.zig");
 const diagnostics = lsp_ops.diagnostics;
 
 pub fn tickClaude(ed: *Editor) void {
     // Files changed by other programs (Claude, a build, git) reload when
-    // they have no unsaved edits; checked at most once a second.
+    // they have no unsaved edits; checked at most once a second, and as
+    // soon as a write is seen in one of their folders (which also wakes
+    // the loop: it would sleep through the change otherwise).
     const now = Io.Timestamp.now(ed.io, .awake);
     if (ed.last_disk_check.durationTo(now).nanoseconds > std.time.ns_per_s) {
         ed.last_disk_check = now;
+        _ = disk_watch.takeChanged();
         checkDiskChanges(ed);
         git_ops.checkHeads(ed);
-    }
+    } else if (disk_watch.takeChanged()) checkDiskChanges(ed);
     const c = ed.claude orelse return;
     c.tick(ed);
     if (c.term) |t| if (!t.isRunning()) {
@@ -55,6 +59,7 @@ pub fn tickClaude(ed: *Editor) void {
 pub fn checkDiskChanges(ed: *Editor) void {
     for (ed.buffers.items) |b| {
         const path = b.path orelse continue;
+        disk_watch.watch(path, ed.wake_fn);
         const known = b.disk_mtime orelse continue;
         if (b.modified) continue;
         const st = Io.Dir.cwd().statFile(ed.io, path, .{}) catch continue;

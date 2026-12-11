@@ -4,7 +4,9 @@
 //!   zile --grammar install [name...]   fetch (git) and build (zig cc) the
 //!                                      grammars the config names, or these
 //!   zile --grammar list                every language: where its grammar
-//!                                      comes from, and whether it works
+//!                                      comes from (your grammar folder, or
+//!                                      the plugins zile comes with), and
+//!                                      whether it works
 //!
 //! Sources are kept in `$XDG_CACHE_HOME/zile/grammar-src/<name>`; a grammar
 //! is installed as `$XDG_DATA_HOME/zile/grammars/<name>/parser.so` with its
@@ -178,11 +180,12 @@ fn list(a: Allocator, io: Io) u8 {
     const entries = configEntries(a, io) catch &.{};
     const gd = config.dir(a, .data, "grammars");
     for (languages.all()) |*lang| {
-        const own = if (gd) |d| exists(io, std.fs.path.join(a, &.{ d, lang.name, "parser.so" }) catch "") else false;
+        const folder = languages.pluginFolder(lang);
+        const own = if (folder) |f| if (gd) |d| std.mem.startsWith(u8, f, d) else false else false;
         const configured = for (entries) |e| {
             if (std.mem.eql(u8, e.name, lang.name)) break true;
         } else false;
-        const from: []const u8 = if (own) "grammar folder" else if (configured) "built-in, configured" else "built-in";
+        const from: []const u8 = if (folder == null) "not installed" else if (own) "grammar folder" else if (configured) "zile's, configured" else "zile's";
         const query = languages.checkQuery(lang);
         std.debug.print("{s:<12} {s:<22} ", .{ lang.name, from });
         for (lang.extensions, 0..) |ext, i| std.debug.print("{s}.{s}", .{ if (i > 0) " " else "", ext });

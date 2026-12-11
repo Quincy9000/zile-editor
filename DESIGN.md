@@ -473,12 +473,23 @@ converted within a single line, so the rope needs no UTF-16 bookkeeping.
 
 ## Syntax (tree-sitter)
 
+- **Grammars are plugins**, not part of the program: a folder
+  `<name>/` with `parser.so` and `queries/highlights.scm` (and
+  `injections.scm`). `Language.ts` (`syntax/languages.zig`) opens one the
+  first time a file needs it (`dlopen`, `tree_sitter_<symbol>`, ABI checked
+  against the linked tree-sitter) and reads its queries; a language with no
+  plugin installed is plain text (and has no language server: a buffer's
+  language is its `Syntax`). Looked for in `~/.local/share/zile/grammars`
+  (your own, below), then in `../lib/zile/grammars` from the program (the
+  ones zile comes with); `$ZILE_GRAMMARS`, when set, is the one folder
+  looked in. `languages.toml` is read with the TOML plugin.
 - **Adding a language:** `zig fetch --save=ts_<lang> git+<grammar repo>#<tag>`
-  and add a row to `grammars` in `build.zig`. Each grammar compiles into its own
-  static library (they ship different `tree_sitter/parser.h`); `build.zig`
-  generates a `grammars` module (name, extensions, embedded
-  `queries/highlights.scm`), and `syntax/languages.zig` declares each
-  `tree_sitter_<name>` entry point with `@extern` at comptime. A grammar repo
+  and add a row to `grammars` in `build.zig`. `grammarPlugins` builds each
+  as a shared library (always optimized) into `lib/zile/grammars/<name>/`
+  with its queries joined into one `highlights.scm`; `build.zig` also
+  generates the `grammars` module (names and extensions only), which is all
+  the program itself knows of them. The tests use the plugins as built
+  (`grammar_test_dir`). A grammar repo
   whose own `build.zig` doesn't build on 0.17 must be pinned to a tag without
   one (Zig runs dependency build scripts; tree-sitter-c is on v0.24.1).
 - **Edits:** every text change goes through `Buffer.insert/delete`, which
@@ -526,10 +537,10 @@ grammar = { url = "https://github.com/tree-sitter-grammars/tree-sitter-lua", rev
 of exactly `rev` into `~/.cache/zile/grammar-src/<name>`), builds `parser.c`
 (+ `scanner.c` / `scanner.cc`) with `zig cc -shared` (`$ZILE_CC` overrides) and
 installs `parser.so` and the repo's `queries/*.scm` into
-`~/.local/share/zile/grammars/<name>/`. At startup each listed language with a
-`parser.so` there is opened (`dlopen`, `tree_sitter_<symbol>`, ABI checked
-against the linked tree-sitter) and registered (`languages.register`; a
-built-in of the same name is replaced). `zile --grammar list` shows every
+`~/.local/share/zile/grammars/<name>/`. At startup each listed language is
+registered (`languages.register`), and its plugin there is opened like any
+other, when a file needs it; one for a language zile comes with is used in
+place of zile's own. `zile --grammar list` shows every
 language, where its grammar comes from and whether its highlight query
 compiles. `~/.config/zile/queries/<name>/highlights.scm` replaces any
 language's highlighting, built-in ones too. Config servers are added to

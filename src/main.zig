@@ -12,6 +12,7 @@ const Tui = @import("tui/Tui.zig");
 const config = @import("config/config.zig");
 const settings = @import("config/settings.zig");
 const grammars = @import("config/grammars.zig");
+const languages = @import("syntax/languages.zig");
 const state_files = @import("editor/state_files.zig");
 const notifications = @import("editor/notifications.zig");
 const window_ops = @import("editor/window_ops.zig");
@@ -102,6 +103,13 @@ fn parseArgs(init: std.process.Init) !Args {
 pub fn main(init: std.process.Init) !void {
     const gpa = init.gpa;
     const io = init.io;
+    // Where the grammar plugins zile comes with are found from.
+    {
+        var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+        if (std.process.executableDirPath(io, &buf)) |n| {
+            languages.program_dir = std.heap.page_allocator.dupe(u8, buf[0..n]) catch null;
+        } else |_| {}
+    }
     // `zile --grammar ...` does that and nothing else.
     {
         var it = init.minimal.args.iterate();

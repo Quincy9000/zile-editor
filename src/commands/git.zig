@@ -58,7 +58,9 @@ fn gitCmd(comptime action: enum { restore, next, previous, reload }) Handler {
     return &struct {
         fn run(c: Context) anyerror!void {
             const ed = c.ed;
-            if (project_ops.gitRoot(ed) == null) return ed.setMessage(.info, "not in a git repository", .{});
+            // (A buffer that has its HEAD text needs no looking for the
+            // repository again: the tests', run from a copy outside one.)
+            if (ed.buffer.git == null and project_ops.gitRoot(ed) == null) return ed.setMessage(.info, "not in a git repository", .{});
             switch (action) {
                 .restore => {
                     const h = git_ops.hunkAtCursor(ed) orelse return ed.setMessage(.info, "no change here", .{});

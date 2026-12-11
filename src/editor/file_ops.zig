@@ -202,9 +202,28 @@ pub fn tickSaveChain(ed: *Editor) void {
     if (ms > 2000) saveChainNext(ed);
 }
 
-/// Writes `b` as it is.
+/// Writes `b` as it is. A large file is written by a thread of its own
+/// (as its autosave is): this returns at once, and `savedInBackground`
+/// says so when it is on disk.
 pub fn saveBufferNow(ed: *Editor, b: *Buffer) void {
+    if (b.text.len() > state_files.autosave_inline_most and !b.hex and b.path != null) {
+        // (Nothing is started if an autosave is still writing: `tickSaves`
+        // sees that what was asked for is later, and saves again.)
+        if (b.saveInBackground(ed.gpa, ed.io, ed.wake_fn)) |_| {
+            b.save_asked = b.edit_version;
+            ed.setMessage(.info, "saving \"{s}\"...", .{b.displayName()});
+            return;
+        } else |_| {} // no thread to be had: written here
+    }
     if (writeBuffer(ed, b)) run_popup.runOnSave(ed, b);
+}
+
+/// A save asked for by hand that was written in the background is on disk
+/// (`n` bytes): what `saveBufferNow` does after writing.
+pub fn savedInBackground(ed: *Editor, b: *Buffer, n: usize) void {
+    ed.setMessage(.info, "\"{s}\" {d}L, {d}B written", .{ b.displayName(), b.text.lineCount(), n });
+    if (b.path) |p| @import("../config/settings.zig").saved(ed, p);
+    run_popup.runOnSave(ed, b);
 }
 
 /// Writes `b` (the last of a save), without the project's run on save:

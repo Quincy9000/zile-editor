@@ -1,14 +1,27 @@
-//! The languages compiled into the editor (see `grammars` in build.zig), their
-//! highlight queries, and query predicate evaluation.
+//! The languages the editor knows (see `grammars` in build.zig, and the
+//! config's), their grammars and highlight queries, and query predicate
+//! evaluation.
+//!
+//! A grammar is not part of the program: it is a plugin, a folder
+//! `<name>/` holding `parser.so` and `queries/highlights.scm` (and
+//! `injections.scm`), opened the first time a file needs it
+//! (`Language.ts`). Looked for in your grammar folder
+//! (`$XDG_DATA_HOME/zile/grammars`, where `zile --grammar install` builds
+//! them), then among the ones zile comes with (`../lib/zile/grammars` from
+//! the program); `$ZILE_GRAMMARS`, when set, is the one folder looked in.
+//! A language without one is plain text.
 //!
 //! Queries are compiled lazily on first use and live for the whole process.
-//! A picker's preview is coloured on its own thread, so compiling one is
-//! guarded (`Language.loading`); everything else here is main thread only.
+//! A picker's preview is coloured on its own thread, so opening a grammar
+//! and compiling a query are guarded (`opening`, `Language.loading`);
+//! everything else here is main thread only.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const embedded = @import("../sql/embedded.zig");
 const c = @import("tree_sitter");
 const grammars = @import("grammars");
+const config = @import("../config/config.zig");
 const highlight = @import("highlight.zig");
 const Regex = @import("Regex.zig");
 
@@ -17,11 +30,17 @@ pub const Style = highlight.Style;
 pub const Language = struct {
     name: []const u8,
     extensions: []const []const u8,
-    highlights_source: []const u8,
+    /// The plugin's `parser.so` has `tree_sitter_<symbol>`; empty: the name.
+    symbol: []const u8 = "",
+    /// From the plugin, once it is open (`ts`).
+    highlights_source: []const u8 = "",
+    /// Highlights of your own (the config's): the plugin's don't replace them.
+    own_highlights: bool = false,
     /// Where other languages are inside this one (markdown's text and code
     /// fences); empty: nowhere.
     injections_source: []const u8 = "",
-    ts: *const fn () callconv(.c) *const c.TSLanguage,
+    grammar: ?*const c.TSLanguage = null,
+    grammar_failed: bool = false,
     query: ?*Query = null,
     query_failed: bool = false,
     injection_query: ?*InjectionQuery = null,
@@ -30,8 +49,28 @@ pub const Language = struct {
     /// it rather than compiling it again.
     loading: std.atomic.Value(bool) = .init(false),
 
+    /// The grammar, its plugin opened the first time; null when there is
+    /// none installed, or it can't be used (said once, in the log).
+    pub fn ts(lang: *Language) ?*const c.TSLanguage {
+        if (@atomicLoad(?*const c.TSLanguage, &lang.grammar, .acquire)) |g| return g;
+        if (@atomicLoad(bool, &lang.grammar_failed, .acquire)) return null;
+        while (opening.cmpxchgWeak(false, true, .acquire, .monotonic) != null) std.Thread.yield() catch {};
+        defer opening.store(false, .release);
+        if (lang.grammar) |g| return g;
+        if (lang.grammar_failed) return null;
+        const g = openPlugin(lang) catch |err| {
+            std.log.warn("{s} grammar: {s}", .{ lang.name, @errorName(err) });
+            @atomicStore(bool, &lang.grammar_failed, true, .release);
+            return null;
+        };
+        // Last: whoever sees it sees the queries that came with it.
+        @atomicStore(?*const c.TSLanguage, &lang.grammar, g, .release);
+        return g;
+    }
+
     /// The compiled injection query, if it has one (and it compiles).
     pub fn injections(lang: *Language) ?*const InjectionQuery {
+        _ = lang.ts() orelse return null;
         if (lang.injections_source.len == 0) return null;
         return lang.lazy(InjectionQuery, "injection_query", "injection_failed");
     }
@@ -51,11 +90,16 @@ pub const Language = struct {
     fn lazy(lang: *Language, comptime Q: type, comptime field: []const u8, comptime failed: []const u8) ?*const Q {
         if (@atomicLoad(?*Q, &@field(lang, field), .acquire)) |q| return q;
         if (@atomicLoad(bool, &@field(lang, failed), .acquire)) return null;
+        // Before `loading` is held: opening the plugin takes a lock too.
+        const grammar = lang.ts() orelse {
+            @atomicStore(bool, &@field(lang, failed), true, .release);
+            return null;
+        };
         while (lang.loading.cmpxchgWeak(false, true, .acquire, .monotonic) != null) std.Thread.yield() catch {};
         defer lang.loading.store(false, .release);
         if (@field(lang, field)) |q| return q;
         if (@field(lang, failed)) return null;
-        const q = Q.load(lang) catch |err| {
+        const q = Q.load(lang, grammar) catch |err| {
             std.log.warn("{s} {s}: {s}", .{ lang.name, field, @errorName(err) });
             @atomicStore(bool, &@field(lang, failed), true, .release);
             return null;
@@ -65,21 +109,14 @@ pub const Language = struct {
     }
 };
 
-/// The built-in grammars (compiled in, with the `tree_sitter_<name>` entry
-/// point declared at compile time), then those loaded at startup from the
-/// grammar folder (`config.zig`). Fixed capacity, so pointers to entries
-/// stay valid.
+/// The languages zile comes with a plugin for, then those the config adds
+/// at startup (`config.zig`). Fixed capacity, so pointers to entries stay
+/// valid.
 pub const max_languages = 96;
 var registry: [max_languages]Language = blk: {
     var langs: [max_languages]Language = undefined;
     for (grammars.all, 0..) |g, i| {
-        langs[i] = .{
-            .name = g.name,
-            .extensions = g.extensions,
-            .highlights_source = g.highlights,
-            .injections_source = g.injections,
-            .ts = @extern(*const fn () callconv(.c) *const c.TSLanguage, .{ .name = "tree_sitter_" ++ g.name }),
-        };
+        langs[i] = .{ .name = g.name, .extensions = g.extensions };
     }
     break :blk langs;
 };
@@ -90,8 +127,8 @@ pub fn all() []Language {
     return registry[0..registry_len];
 }
 
-/// Adds a language (a grammar loaded at runtime); one already known by
-/// that name is replaced in place.
+/// Adds a language (one of the config's); one already known by that name
+/// is replaced in place.
 pub fn register(lang: Language) error{TooManyLanguages}!*Language {
     if (byName(lang.name)) |old| {
         old.* = lang;
@@ -180,6 +217,97 @@ pub fn byName(name: []const u8) ?*Language {
     return null;
 }
 
+/// Held while a plugin is opened (and the folders worked out).
+var opening: std.atomic.Value(bool) = .init(false);
+
+/// The folder the program is in, for the plugins beside it: set at startup
+/// (`main`), before anything opens a grammar.
+pub var program_dir: ?[]const u8 = null;
+
+/// Where plugins are looked for, in order; worked out once.
+var plugin_dirs_buf: [2][]const u8 = undefined;
+var plugin_dirs: ?[]const []const u8 = null;
+
+fn pluginDirs() []const []const u8 {
+    if (plugin_dirs) |d| return d;
+    var n: usize = 0;
+    if (builtin.is_test) {
+        // The ones built with the tests, whatever is installed here.
+        plugin_dirs_buf[n] = @import("grammar_test_dir").dir;
+        n += 1;
+    } else if (std.c.getenv("ZILE_GRAMMARS")) |e| {
+        plugin_dirs_buf[n] = std.mem.span(e);
+        n += 1;
+    } else {
+        if (config.dir(alloc, .data, "grammars")) |d| {
+            plugin_dirs_buf[n] = d;
+            n += 1;
+        }
+        if (program_dir) |p| if (std.fs.path.join(alloc, &.{ p, "..", "lib", "zile", "grammars" })) |d| {
+            plugin_dirs_buf[n] = d;
+            n += 1;
+        } else |_| {};
+    }
+    plugin_dirs = plugin_dirs_buf[0..n];
+    return plugin_dirs.?;
+}
+
+/// `<plugin folder>/<name>/<sub>` in the first folder that has the
+/// language's `parser.so` (owned by the caller), or null: not installed.
+fn pluginFile(lang: *const Language, sub: []const u8) error{OutOfMemory}!?[:0]u8 {
+    for (pluginDirs()) |d| {
+        const so = try std.fmt.allocPrintSentinel(alloc, "{s}/{s}/parser.so", .{ d, lang.name }, 0);
+        defer alloc.free(so);
+        if (std.c.access(so, 0) != 0) continue;
+        return try std.fmt.allocPrintSentinel(alloc, "{s}/{s}/{s}", .{ d, lang.name, sub }, 0);
+    }
+    return null;
+}
+
+/// The language's plugin folder, if one is installed (for `zile --grammar
+/// list`, and the config's "not built yet"). Main thread, at startup.
+pub fn pluginFolder(lang: *const Language) ?[]const u8 {
+    while (opening.cmpxchgWeak(false, true, .acquire, .monotonic) != null) std.Thread.yield() catch {};
+    defer opening.store(false, .release);
+    return (pluginFile(lang, "") catch null) orelse null;
+}
+
+const PluginError = error{ NotInstalled, OpenFailed, NoEntryPoint, IncompatibleVersion, OutOfMemory };
+
+/// Opens the language's `parser.so` and reads its queries. The library
+/// stays open for good.
+fn openPlugin(lang: *Language) PluginError!*const c.TSLanguage {
+    const so = try pluginFile(lang, "parser.so") orelse return error.NotInstalled;
+    defer alloc.free(so);
+    var lib = std.DynLib.openZ(so) catch return error.OpenFailed;
+    errdefer lib.close();
+    const symbol = try std.fmt.allocPrintSentinel(alloc, "tree_sitter_{s}", .{if (lang.symbol.len > 0) lang.symbol else lang.name}, 0);
+    defer alloc.free(symbol);
+    const entry = lib.lookup(*const fn () callconv(.c) *const c.TSLanguage, symbol) orelse return error.NoEntryPoint;
+    const g = entry();
+    if (!abiOk(g)) return error.IncompatibleVersion;
+    if (!lang.own_highlights) lang.highlights_source = try pluginQuery(lang, "queries/highlights.scm");
+    lang.injections_source = try pluginQuery(lang, "queries/injections.scm");
+    return g;
+}
+
+/// A query file of the plugin's; empty when it has none.
+fn pluginQuery(lang: *const Language, sub: []const u8) error{OutOfMemory}![]const u8 {
+    const path = try pluginFile(lang, sub) orelse return "";
+    defer alloc.free(path);
+    const f = std.c.fopen(path, "rb") orelse return "";
+    defer _ = std.c.fclose(f);
+    var text: std.ArrayList(u8) = .empty;
+    errdefer text.deinit(alloc);
+    while (true) {
+        try text.ensureUnusedCapacity(alloc, 64 << 10);
+        const n = std.c.fread(text.unusedCapacitySlice().ptr, 1, text.unusedCapacitySlice().len, f);
+        if (n == 0) break;
+        text.items.len += n;
+    }
+    return text.toOwnedSlice(alloc);
+}
+
 /// Whether the parser is one this tree-sitter can use.
 pub fn abiOk(lang: *const c.TSLanguage) bool {
     const v = c.ts_language_abi_version(lang);
@@ -191,8 +319,9 @@ pub fn abiOk(lang: *const c.TSLanguage) bool {
 pub fn checkQuery(lang: *Language) ?[]const u8 {
     var err_offset: u32 = 0;
     var err_type: c.TSQueryError = c.TSQueryErrorNone;
+    const grammar = lang.ts() orelse return "no grammar (not installed, or it can't be opened)";
     const src = lang.highlights_source;
-    const q = c.ts_query_new(lang.ts(), src.ptr, @intCast(src.len), &err_offset, &err_type) orelse return switch (err_type) {
+    const q = c.ts_query_new(grammar, src.ptr, @intCast(src.len), &err_offset, &err_type) orelse return switch (err_type) {
         c.TSQueryErrorSyntax => "syntax error",
         c.TSQueryErrorNodeType => "unknown node type",
         c.TSQueryErrorField => "unknown field",
@@ -216,11 +345,11 @@ pub const Query = struct {
 
     const LoadError = error{ QueryCompile, OutOfMemory };
 
-    fn load(lang: *Language) LoadError!*Query {
+    fn load(lang: *Language, grammar: *const c.TSLanguage) LoadError!*Query {
         var err_offset: u32 = 0;
         var err_type: c.TSQueryError = c.TSQueryErrorNone;
         const src = lang.highlights_source;
-        const ts = c.ts_query_new(lang.ts(), src.ptr, @intCast(src.len), &err_offset, &err_type) orelse {
+        const ts = c.ts_query_new(grammar, src.ptr, @intCast(src.len), &err_offset, &err_type) orelse {
             std.log.warn("{s}: query error {d} at byte {d}", .{ lang.name, err_type, err_offset });
             return error.QueryCompile;
         };
@@ -262,11 +391,11 @@ pub const InjectionQuery = struct {
     separate: []bool,
     predicates: [][]Predicate,
 
-    fn load(lang: *Language) Query.LoadError!*InjectionQuery {
+    fn load(lang: *Language, grammar: *const c.TSLanguage) Query.LoadError!*InjectionQuery {
         var err_offset: u32 = 0;
         var err_type: c.TSQueryError = c.TSQueryErrorNone;
         const src = lang.injections_source;
-        const ts = c.ts_query_new(lang.ts(), src.ptr, @intCast(src.len), &err_offset, &err_type) orelse {
+        const ts = c.ts_query_new(grammar, src.ptr, @intCast(src.len), &err_offset, &err_type) orelse {
             std.log.warn("{s}: injection query error {d} at byte {d}", .{ lang.name, err_type, err_offset });
             return error.QueryCompile;
         };

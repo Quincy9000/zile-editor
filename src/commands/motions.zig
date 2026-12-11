@@ -32,6 +32,8 @@ pub const commands = [_]Command{
     .{ .name = "word_forward", .doc = "Next word", .run = wordMotion(.forward, false), .ghost = true },
     .{ .name = "word_backward", .doc = "Previous word", .run = wordMotion(.backward, false), .ghost = true },
     .{ .name = "word_end", .doc = "End of word", .run = wordMotion(.end, false), .ghost = true },
+    .{ .name = "name_forward", .doc = "Next name (over punctuation)", .run = nameHop(true) },
+    .{ .name = "name_backward", .doc = "Previous name (over punctuation)", .run = nameHop(false) },
     .{ .name = "big_word_forward", .doc = "Next WORD", .run = wordMotion(.forward, true), .ghost = true },
     .{ .name = "big_word_backward", .doc = "Previous WORD", .run = wordMotion(.backward, true), .ghost = true },
     .{ .name = "big_word_end", .doc = "End of WORD", .run = wordMotion(.end, true), .ghost = true },
@@ -163,6 +165,20 @@ pub fn up(ed: *Editor, from: usize, c: Context) ?usize {
     const target = folding.stepVisible(ed, line, -@as(isize, @intCast(c.count)));
     if (target == folding.visibleLine(ed, line)) return null;
     return t.lineStart(target);
+}
+
+/// C-l / C-h: from name to name (`motions.nameForward`).
+fn nameHop(comptime forward: bool) Handler {
+    return &struct {
+        fn run(c: Context) anyerror!void {
+            const ed = c.ed;
+            const t = ed.text();
+            const from = ed.view.cursor;
+            var to = from;
+            for (0..c.count) |_| to = if (forward) motions.nameForward(t, to) else motions.nameBackward(t, to);
+            return finishMotion(ed, from, to, .exclusive, .reset);
+        }
+    }.run;
 }
 
 fn wordMotion(comptime which: enum { forward, backward, end }, comptime big: bool) Handler {

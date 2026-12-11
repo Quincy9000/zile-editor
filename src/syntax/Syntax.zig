@@ -53,8 +53,10 @@ pub fn forFile(path: []const u8, text: []const u8) ?Syntax {
 }
 
 pub fn init(lang: *languages.Language) ?Syntax {
+    // No grammar installed for it: plain text.
+    const grammar = lang.ts() orelse return null;
     const parser = c.ts_parser_new() orelse return null;
-    if (!c.ts_parser_set_language(parser, lang.ts())) {
+    if (!c.ts_parser_set_language(parser, grammar)) {
         c.ts_parser_delete(parser);
         return null;
     }
@@ -177,7 +179,7 @@ const Background = struct {
     fn start(gpa: Allocator, lang: *languages.Language, text: []const u8, wake: *const fn () void) !*Background {
         const parser = c.ts_parser_new() orelse return error.OutOfMemory;
         errdefer c.ts_parser_delete(parser);
-        if (!c.ts_parser_set_language(parser, lang.ts())) return error.LanguageRefused;
+        if (!c.ts_parser_set_language(parser, lang.ts() orelse return error.LanguageRefused)) return error.LanguageRefused;
         const copy = try gpa.dupe(u8, text);
         errdefer gpa.free(copy);
         const job = try gpa.create(Background);
@@ -336,7 +338,7 @@ fn parseInjected(gpa: Allocator, lang: *languages.Language, root: c.TSNode, text
         }
         const parser = c.ts_parser_new() orelse continue;
         defer c.ts_parser_delete(parser);
-        if (!c.ts_parser_set_language(parser, g.lang.ts())) continue;
+        if (!c.ts_parser_set_language(parser, g.lang.ts() orelse continue)) continue;
         if (g.separate) {
             for (g.ranges.items[0..kept]) |*r| try parseRanges(gpa, parser, g.lang, r[0..1], text, out);
         } else try parseRanges(gpa, parser, g.lang, g.ranges.items[0..kept], text, out);

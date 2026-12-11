@@ -92,7 +92,7 @@ pub fn parse(a: Allocator, src: []const u8, diag: *Diagnostic) Error!*Table {
     const lang = languages.byName("toml") orelse return error.NoTomlGrammar;
     const parser = c.ts_parser_new() orelse return error.OutOfMemory;
     defer c.ts_parser_delete(parser);
-    if (!c.ts_parser_set_language(parser, lang.ts())) return error.NoTomlGrammar;
+    if (!c.ts_parser_set_language(parser, lang.ts() orelse return error.NoTomlGrammar)) return error.NoTomlGrammar;
     const tree = c.ts_parser_parse_string(parser, null, src.ptr, @intCast(src.len)) orelse return error.OutOfMemory;
     defer c.ts_tree_delete(tree);
     const root_node = c.ts_tree_root_node(tree);

@@ -101,6 +101,13 @@ pub fn reloadBuffer(ed: *Editor, b: *Buffer) !void {
     fresh.project = b.project;
     b.replaceWith(ed.gpa, fresh);
     loadGitBase(ed, b);
+    // The file on disk changed, as on a save: the server is shown the new
+    // text and told so, or what it found by checking the files on disk
+    // (rust-analyzer's cargo check) stays on the old text's lines.
+    if (lsp_ops.lspFor(ed, b)) |l| {
+        l.sync(ed) catch {};
+        l.didSave(b);
+    }
     for (ed.window_list.items) |w| if (w != ed.window and w.buffer == b) {
         w.view.cursor = @min(w.view.cursor, b.text.len());
         w.view.anchor = w.view.cursor;

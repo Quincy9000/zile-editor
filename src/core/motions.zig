@@ -183,6 +183,34 @@ pub fn wordEndCurrent(t: *const Text, pos: usize, big: bool) usize {
     return charStart(t, p);
 }
 
+// Name hops (C-l / C-h): the tier between w/b and W/B. They stop on names
+// and numbers alone and step over punctuation as if it were blank: on
+// `foo.bar(baz, qux)` four stops (foo, bar, baz, qux), where `w` makes
+// eight and `W` two.
+
+fn isNameByte(b: u8) bool {
+    return classify(b, false) == .word;
+}
+
+/// Start of the next name; `pos` when there is none.
+pub fn nameForward(t: *const Text, pos: usize) usize {
+    const n = t.len();
+    var p = pos;
+    while (p < n and isNameByte(t.byteAt(p))) p += 1;
+    while (p < n and !isNameByte(t.byteAt(p))) p += 1;
+    return if (p < n) p else pos;
+}
+
+/// Start of the name before `pos` (of the one it is in, from inside it);
+/// `pos` when there is none.
+pub fn nameBackward(t: *const Text, pos: usize) usize {
+    var p = @min(pos, t.len());
+    while (p > 0 and !isNameByte(t.byteAt(p - 1))) p -= 1;
+    if (p == 0) return pos;
+    while (p > 0 and isNameByte(t.byteAt(p - 1))) p -= 1;
+    return p;
+}
+
 pub fn isSpaceAt(t: *const Text, pos: usize) bool {
     return pos >= t.len() or classify(t.byteAt(pos), false) == .space;
 }
@@ -414,6 +442,26 @@ test "word forward" {
     try testing.expectEqual(13, wordForward(&t, 9, false)); // baz -> empty line
     try testing.expectEqual(14, wordForward(&t, 13, false)); // empty line -> qux
     try testing.expectEqual(9, wordForward(&t, 0, true)); // W skips punctuation
+}
+
+test "name hops step over punctuation" {
+    //                    0         1         2         3
+    //                    0123456789012345678901234567890123
+    var t = try textFrom("try writer.writeInt(i64, n, .big);\n\nend");
+    defer t.deinit(testing.allocator);
+    // try -> writer -> writeInt -> i64 -> n -> big -> end (over the empty line)
+    var p: usize = 0;
+    for ([_]usize{ 4, 11, 20, 25, 29, 36 }) |want| {
+        p = nameForward(&t, p);
+        try testing.expectEqual(want, p);
+    }
+    try testing.expectEqual(36, nameForward(&t, 36)); // no name after: stays
+    for ([_]usize{ 29, 25, 20, 11, 4, 0 }) |want| {
+        p = nameBackward(&t, p);
+        try testing.expectEqual(want, p);
+    }
+    try testing.expectEqual(0, nameBackward(&t, 0));
+    try testing.expectEqual(11, nameBackward(&t, 14)); // inside a name: its start
 }
 
 test "word backward" {
