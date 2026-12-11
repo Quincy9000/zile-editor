@@ -36,6 +36,44 @@ pub fn pickerKillBuffer(ed: *Editor) !void {
     for (sources.itemActions(p.kind)) |*a| if (a.key == 'x') return picker_query.runPickerAction(ed, p, a);
 }
 
+/// The errors list (`SPC x`): moving through the rows takes the window to
+/// each one's place, the list staying open. Not before a row is moved to
+/// (opening it moves nothing), and not over a selection, which stays as it
+/// is. (A run's errors and the saved list stay put until Enter.)
+pub fn followSelection(ed: *Editor, p: *Picker) void {
+    if (p.kind != .diagnostics) return;
+    if (!p.chosen or ed.picker_visual != null) return;
+    const row = p.snap.slice();
+    if (p.selected >= row.len) return;
+    const index = row[p.selected].index;
+    if (p.follow_for == index) return;
+    p.follow_for = index;
+    const loc = (sources.location(p.kind, ed, p.shown.items.get(index).*) catch return) orelse return;
+    defer ed.gpa.free(loc.path);
+    if (p.follow_origin == null) p.follow_origin = .{ .window = ed.window, .buffer = ed.buffer, .cursor = ed.view.cursor, .top = ed.view.top };
+    const mode = ed.mode;
+    defer if (ed.picker == p) {
+        ed.mode = mode;
+    };
+    ed.moveTo(loc.path, loc.line, loc.col) catch return;
+    centerCursor(ed);
+}
+
+/// The picker closes: the window goes back to where it was before the
+/// list moved it (Enter jumps from there, so `C-o` comes back to it).
+pub fn unfollow(ed: *Editor, p: *Picker) void {
+    const o = p.follow_origin orelse return;
+    p.follow_origin = null;
+    if (@as(*anyopaque, ed.window) != o.window) return;
+    for (ed.buffers.items) |b| if (@as(*anyopaque, b) == o.buffer) {
+        ed.switchTo(b);
+        if (ed.buffer != b) return;
+        ed.setCursor(@min(o.cursor, ed.text().len()));
+        ed.view.top = o.top;
+        return;
+    };
+}
+
 /// Accepts the selected row: closes the picker, then acts on the choice
 /// (which may open another picker).
 pub fn acceptPicker(ed: *Editor) !void {
@@ -85,6 +123,7 @@ pub fn acceptPickerAs(ed: *Editor, target: OpenTarget) !void {
     }
     const deferred = ed.deferred_target;
     ed.deferred_target = null;
+    Editor.stepping.accepting(ed, p);
     picker_query.closePicker(ed);
     try runChoice(ed, choice, if (target == .here) deferred orelse .here else target);
 }
@@ -173,7 +212,10 @@ pub fn runChoice(ed: *Editor, choice: Picker.Choice, target_in: OpenTarget) anye
     }
     // Pickers that take you somewhere are jumps.
     if (kind) |k| switch (k) {
-        .files, .buffers, .lines, .grep, .locations, .diagnostics, .symbols, .git_changes, .recent, .frecent, .todos => jumplist.pushJump(ed),
+        .files, .buffers, .lines, .grep, .locations, .diagnostics, .symbols, .git_changes, .recent, .frecent, .todos, .files_anywhere, .files_global, .workspace_symbols => jumplist.pushJump(ed),
+        // The explorer: a file opened is one (`;` comes back from it); a
+        // folder gone into isn't.
+        .browse => if (choice == .item and !std.mem.endsWith(u8, choice.item.item.text, "/")) jumplist.pushJump(ed),
         else => {},
     };
     if (target.dir()) |d| try window_ops.splitWindow(ed, d);

@@ -213,3 +213,14 @@ pub fn focusDirection(ed: *Editor, dir: Windows.Dir) void {
 pub fn focusNext(ed: *Editor) void {
     focusWindow(ed, ed.windows.next(ed.window));
 }
+
+/// The window `focusNext` came from: the same round, the other way.
+pub fn focusPrevious(ed: *Editor) void {
+    var w = ed.window;
+    while (true) {
+        const after = ed.windows.next(w);
+        if (after == ed.window or after == w) break;
+        w = after;
+    }
+    focusWindow(ed, w);
+}

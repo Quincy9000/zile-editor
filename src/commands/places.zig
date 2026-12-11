@@ -17,6 +17,11 @@ const finishMotion = @import("motions.zig").finishMotion;
 const openPicker = @import("pickers.zig").openPicker;
 
 pub const commands = [_]Command{
+    // `n` / `N`: on through the last thing stepped through.
+    .{ .name = "step_next", .doc = "Next: of the search, or what was stepped through since (errors, windows, a list's rows...)", .run = stepCmd(false), .ghost = true },
+    .{ .name = "step_previous", .doc = "Previous: of the search, or what was stepped through since", .run = stepCmd(true), .ghost = true },
+    .{ .name = "picked_row_next", .doc = "Next row of the list last picked from", .run = rowCmd(false), .once = true, .jump = true },
+    .{ .name = "picked_row_previous", .doc = "Previous row of the list last picked from", .run = rowCmd(true), .once = true, .jump = true },
     .{ .name = "jump_toggle", .doc = "The last place you were, and again: back here", .run = jumpToggle, .once = true },
 
     // The quickfix list
@@ -32,6 +37,22 @@ pub const commands = [_]Command{
     .{ .name = "goto_mark", .doc = "To a bookmark", .run = gotoMark(true), .takes_char = true, .jump = true },
     .{ .name = "pick_mark", .doc = "Bookmarks", .run = openPicker(.marks), .once = true },
 };
+
+fn stepCmd(comptime reverse: bool) Handler {
+    return &struct {
+        fn run(c: Context) anyerror!void {
+            try Editor.stepping.run(c, reverse);
+        }
+    }.run;
+}
+
+fn rowCmd(comptime reverse: bool) Handler {
+    return &struct {
+        fn run(c: Context) anyerror!void {
+            try Editor.stepping.row(c.ed, c.count, reverse);
+        }
+    }.run;
+}
 
 fn setMark(c: Context) !void {
     jumplist.setMark(c.ed, c.char);

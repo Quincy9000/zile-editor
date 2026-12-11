@@ -172,6 +172,7 @@ pub fn finishSearchRow(ed: *Editor, rp: RowPos) !void {
     ed.last_search_forward = sp.forward;
     ed.search_highlight = true;
     ed.snipe.dot = sp.kind == .snipe and sp.return_mode != .operator;
+    if (sp.return_mode != .operator) ed.step.kind = .search;
     ed.find.dot = false;
     ed.mode = sp.return_mode;
     ed.view.top = sp.origin_top;

@@ -59,6 +59,14 @@ want_select: ?[]u8 = null,
 /// Item id to select once the results arrive (e.g. the current quickfix
 /// entry).
 want_id: ?u32 = null,
+/// Start of the detail of the row to select once the results arrive
+/// (owned): the errors list opens on the cursor line's error, `path:line:`.
+want_detail: ?[]u8 = null,
+/// The errors list takes the window to the row moved to: the row it
+/// is on now, and where the window was before the first (closing goes back
+/// there; Enter then jumps from it).
+follow_for: ?u32 = null,
+follow_origin: ?struct { window: *anyopaque, buffer: *anyopaque, cursor: usize, top: usize } = null,
 /// The explorer's second search, files elsewhere (`files_global`), run per
 /// query and listed under its own rows; `global_shown` keeps showing the
 /// last answer until the new one comes, like `shown`.
@@ -114,6 +122,7 @@ pub fn destroy(p: *Picker) void {
     p.dropGlobal();
     p.query.deinit(gpa);
     if (p.want_select) |w| gpa.free(w);
+    if (p.want_detail) |w| gpa.free(w);
     if (p.colorer) |k| k.destroy();
     p.preview.text.deinit(gpa);
     p.preview.styles.deinit(gpa);
@@ -176,6 +185,16 @@ fn applyWantSelect(p: *Picker) void {
                 break;
             }
         }
+    };
+    if (p.want_detail) |want| if (p.isCurrent() and p.snap.done) {
+        for (p.snap.slice(), 0..) |r, row| {
+            if (std.mem.startsWith(u8, p.shown.items.get(r.index).detail, want)) {
+                p.selected = row;
+                break;
+            }
+        }
+        p.ed.gpa.free(want);
+        p.want_detail = null;
     };
     const want = p.want_select orelse return;
     if (!p.isCurrent() or !p.snap.done) return;

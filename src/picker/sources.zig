@@ -303,6 +303,14 @@ pub fn altAccept(kind: Kind) ?AltAccept {
     };
 }
 
+/// What `n` / `N` go through once a row of this picker is accepted (its
+/// source's `step`), if anything: see `editor/stepping.zig`.
+pub fn stepKind(kind: Kind) ?Editor.stepping.Kind {
+    return switch (kind) {
+        inline else => |k| if (@hasDecl(Impl(k), "step")) Impl(k).step else null,
+    };
+}
+
 pub fn itemActions(kind: Kind) []const Action {
     return switch (kind) {
         inline else => |k| if (@hasDecl(Impl(k), "item_actions")) &Impl(k).item_actions else &.{},
@@ -397,6 +405,61 @@ pub fn command(comptime name: []const u8) *const fn (*Editor, ?Item) anyerror!vo
             try ed.runCommand(c);
         }
     }.run;
+}
+
+/// `y` and `Y` in a list of problems (errors and warnings, a run's errors,
+/// the quickfix list): the selected row, or every row listed (what the
+/// query leaves), to the clipboard as `path:line:col: message` lines. A
+/// source whose rows show less than the whole message gives it in
+/// `fullText`.
+pub fn copyActions(comptime T: type) [2]Action {
+    const Copy = struct {
+        fn line(ed: *Editor, out: *std.ArrayList(u8), item: Item) !void {
+            const text = if (@hasDecl(T, "fullText")) T.fullText(ed, item) else item.text;
+            if (out.items.len > 0) try out.append(ed.gpa, '\n');
+            try out.print(ed.gpa, "{s}: {s}", .{ item.detail, std.mem.trimEnd(u8, text, "\n") });
+        }
+
+        fn one(ed: *Editor, item: ?Item) anyerror!void {
+            var out: std.ArrayList(u8) = .empty;
+            defer out.deinit(ed.gpa);
+            try line(ed, &out, item orelse return);
+            try ed.registers.store(null, .yank, out.items, false);
+            ed.setMessage(.info, "copied: {s}", .{std.mem.sliceTo(out.items, '\n')});
+        }
+
+        fn all(ed: *Editor, _: ?Item) anyerror!void {
+            var out: std.ArrayList(u8) = .empty;
+            defer out.deinit(ed.gpa);
+            var n: usize = 0;
+            listed: {
+                // The picker is open: its rows, in the order shown.
+                const p = ed.picker orelse break :listed;
+                switch (p.kind) {
+                    inline else => |k| if (Impl(k) != T) break :listed,
+                }
+                p.sync();
+                for (p.snap.slice()) |r| {
+                    try line(ed, &out, p.shown.items.get(r.index).*);
+                    n += 1;
+                }
+            }
+            if (n == 0) {
+                // From the <Tab> menu (the picker is closed): all of them.
+                var items: Items = .init(ed.gpa);
+                defer items.deinit();
+                try T.fill(ed, &items);
+                while (n < items.count()) : (n += 1) try line(ed, &out, items.get(n).*);
+            }
+            if (n == 0) return ed.setMessage(.info, "nothing to copy", .{});
+            try ed.registers.store(null, .yank, out.items, n > 1);
+            ed.setMessage(.info, "copied {d} row{s}", .{ n, if (n == 1) "" else "s" });
+        }
+    };
+    return .{
+        .{ .label = "copy", .key = 'y', .stay = true, .keep_rows = true, .run = Copy.one },
+        .{ .label = "copy all", .key = 'Y', .stay = true, .any = true, .keep_rows = true, .run = Copy.all },
+    };
 }
 
 /// A menu row: its key, what it says, the command it runs.

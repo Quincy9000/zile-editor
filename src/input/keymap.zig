@@ -256,8 +256,12 @@ const binding_table = [_]struct { []const Mode, []const u8, []const u8 }{
     .{ NVO, "H", "screen_top" },
     .{ NVO, "M", "screen_middle" },
     .{ NVO, "L", "screen_bottom" },
-    .{ NVO, "n", "search_next" },
-    .{ NVO, "N", "search_previous" },
+    // The search's next match, or the next of what was stepped through
+    // since (`editor/stepping.zig`); after an operator always the search.
+    .{ NV, "n", "step_next" },
+    .{ NV, "N", "step_previous" },
+    .{ O, "n", "search_next" },
+    .{ O, "N", "search_previous" },
 
     // Search
     .{ NVO, "/", "search_forward" },

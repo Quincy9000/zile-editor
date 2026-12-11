@@ -319,6 +319,7 @@ pub fn closePicker(ed: *Editor) void {
     }
     // Moving through the themes previews them; only Enter keeps one.
     if (p.base == .themes) ed.theme.index = ed.theme.before;
+    picker_ops.unfollow(ed, p);
     p.destroy();
     ed.picker = null;
     ed.mode = .normal;

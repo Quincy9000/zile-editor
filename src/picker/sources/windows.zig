@@ -168,6 +168,9 @@ pub const WindowList = struct {
 
     pub const item_actions = [_]Action{
         .{ .label = "previous window", .key = 'w', .any = true, .run = previous },
+        // `SPC w n`: round the windows (then `n` / `N` alone go on).
+        .{ .label = "next window", .key = 'n', .any = true, .run = command("window_next") },
+        .{ .label = "the one before", .key = 'N', .any = true, .run = command("window_previous") },
         .{ .label = "left", .key = 'h', .any = true, .run = toward(.left) },
         .{ .label = "down", .key = 'j', .any = true, .run = toward(.down) },
         .{ .label = "up", .key = 'k', .any = true, .run = toward(.up) },

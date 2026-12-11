@@ -359,6 +359,7 @@ fn runBound(ed: *Editor, cmd: *const commands.Command, seq: []const KeyEvent) !v
         if (ed.mode == .visual) code_motion.exitVisual(ed);
     }
     if (cmd.repeat) ed.dot.repeatable = true;
+    Editor.stepping.note(ed, cmd);
     ed.find.shown = false;
     // A `0` is only Ctrl-d's when nothing came between them.
     if (ed.mode == .insert and !std.mem.eql(u8, cmd.name, "insert_dedent")) ed.insert.zero = null;

@@ -57,6 +57,7 @@ pub const jumplist = @import("editor/jumplist.zig");
 pub const indenting = @import("editor/indenting.zig");
 pub const browser = @import("editor/browser.zig");
 pub const picker_ops = @import("editor/picker_ops.zig");
+pub const stepping = @import("editor/stepping.zig");
 pub const picker_query = @import("editor/picker_query.zig");
 pub const key_dispatch = @import("editor/key_dispatch.zig");
 pub const claude_panel = @import("editor/claude_panel.zig");
@@ -310,6 +311,8 @@ guide: groups.Guide = .{},
 find: groups.Find = .{},
 /// Snipe (`t`): repeat and its on-screen labels.
 snipe: groups.Snipe = .{},
+/// What `n` / `N` go through: the last thing stepped through.
+step: stepping.State = .{},
 /// What was just yanked, lit for a moment.
 yank_flash: ?YankFlash = null,
 /// The screen column kept while moving up and down through wrapped lines,
@@ -666,6 +669,7 @@ pub fn deinit(ed: *Editor) void {
     ed.cursors.deinit(ed.gpa);
     ed.multi.deinit(ed.gpa);
     ed.insert.deinit(ed.gpa);
+    ed.step.deinit(ed.gpa);
     for (ed.jumps.items) |j| if (j.path) |p| ed.gpa.free(p);
     ed.jumps.deinit(ed.gpa);
     for (ed.marks.items) |m| if (m.path) |p| ed.gpa.free(p);
@@ -770,6 +774,7 @@ pub fn tick(ed: *Editor) void {
     ed.highlightView();
     if (ed.picker) |p| {
         p.poll();
+        picker_ops.followSelection(ed, p);
         p.updatePreview();
     }
 }
@@ -785,9 +790,11 @@ pub fn toolMissing(ed: *Editor, cmd: *const commands.Command) bool {
 pub fn runCommand(ed: *Editor, cmd: *const commands.Command) !void {
     if (ed.toolMissing(cmd)) return;
     if (cmd.takes_char) {
+        stepping.note(ed, cmd);
         ed.awaiting_char = .{ .cmd = cmd, .count = 1, .has_count = false, .register = null };
         return;
     }
+    stepping.note(ed, cmd);
     try cmd.run(.{ .ed = ed, .count = 1, .has_count = false });
 }
 
@@ -1284,7 +1291,14 @@ pub fn openPicker(ed: *Editor, kind: Picker.Kind, query: []const u8) !void {
     ed.picker_root = ed.next_picker_root orelse project_ops.projectRoot(ed);
     ed.next_picker_root = null;
     if (kind == .themes) ed.theme.before = ed.theme.index;
+    // The errors list starts on the error of the line the cursor is on.
+    const on_line: ?[]u8 = if (kind == .diagnostics and query.len == 0)
+        if (ed.buffer.path) |path| try std.fmt.allocPrint(ed.gpa, "{s}:{d}:", .{ path, ed.cursorLine() + 1 }) else null
+    else
+        null;
+    errdefer if (on_line) |w| ed.gpa.free(w);
     ed.picker = try Picker.create(ed, kind, query);
+    ed.picker.?.want_detail = on_line;
     // The theme picker starts on the theme in use (moving previews).
     if (kind == .themes) ed.picker.?.want_id = @intCast(ed.theme.index);
     ed.mode = if (@import("picker/sources.zig").startsNormal(ed, kind)) .picker_normal else .picker;

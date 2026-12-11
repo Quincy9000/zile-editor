@@ -22,6 +22,8 @@ const Files = @import("files.zig").Files;
 /// `SPC f t`: todo comments (`TODO`, `FIXME`, `HACK`, `NOTE`, ...) in the
 /// project (mini.hipatterns' words).
 pub const Todos = struct {
+    /// Enter on a row: `n` / `N` go on through the rows after and before it.
+    pub const step = .rows;
     pub const title = "Todo comments";
     pub const prefix: ?u8 = null;
     pub const start_mode: StartMode = .insert;
@@ -105,6 +107,8 @@ pub const TodoTags = struct {
 
 /// `SPC f l`: the current buffer's lines (Doom's swiper / consult-line).
 pub const Lines = struct {
+    /// Enter on a row: `n` / `N` go on through the rows after and before it.
+    pub const step = .rows;
     pub const title = "Search buffer";
     pub const prefix: ?u8 = null;
     pub const start_mode: StartMode = .insert;
@@ -185,6 +189,8 @@ pub fn previewDetail(ed: *Editor, item: *const Item, out: *Preview) !void {
 /// fuzzily. Without it, every line of every file is loaded once and filtered
 /// in memory.
 pub const Grep = struct {
+    /// Enter on a row: `n` / `N` go on through the rows after and before it.
+    pub const step = .rows;
     pub const title = "Search project";
     pub const prefix: ?u8 = null;
     pub const start_mode: StartMode = .insert;

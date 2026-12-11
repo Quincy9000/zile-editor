@@ -208,6 +208,7 @@ pub const GitChanges = struct {
 /// goes to it; `C-t` goes on to the changed files, the history, the
 /// branches; everything else git does is an action.
 pub const GitHunks = struct {
+    pub const step = .changes;
     pub const title = "Git: changes";
     pub const prefix: ?u8 = null;
     pub const start_mode: StartMode = .normal;

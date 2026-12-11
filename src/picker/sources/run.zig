@@ -28,6 +28,7 @@ const previewAt = @import("search.zig").previewAt;
 
 /// `E` in the runner: errors found in the last run's output.
 pub const RunErrors = struct {
+    pub const step = .quickfix;
     pub const title = "Errors from the last run";
     pub const prefix: ?u8 = null;
     pub const start_mode: StartMode = .normal;
@@ -39,6 +40,8 @@ pub const RunErrors = struct {
             try items.append(.{ .text = e.message, .detail = detail, .id = @intCast(i) });
         }
     }
+
+    pub const item_actions = sources.copyActions(@This());
 
     pub fn accept(ed: *Editor, item: Item) !void {
         if (item.id >= ed.runner.errors.items.len) return;

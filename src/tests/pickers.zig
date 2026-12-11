@@ -735,6 +735,95 @@ test "the errors list has what zile's own Zig check found, not only the server's
     try ed.feed("<Esc>");
 }
 
+test "the errors list opens on the error of the cursor's line" {
+    var ed = try testEditor("");
+    defer ed.deinit();
+    try ed.openFile("src/editing/pairs.zig");
+    const Diagnostic = @import("../lsp/Lsp.zig").Diagnostic;
+    const diags = try ed.gpa.alloc(Diagnostic, 2);
+    diags[0] = .{ .line = 2, .col = 4, .end_line = 2, .end_col = 5, .severity = .err, .message = try ed.gpa.dupe(u8, "expected type 'u8'") };
+    diags[1] = .{ .line = 9, .col = 0, .end_line = 9, .end_col = 3, .severity = .err, .message = try ed.gpa.dupe(u8, "unused local constant") };
+    try ed.check_results.append(ed.gpa, .{ .buffer = ed.buffer, .diags = diags, .libc = false });
+    try ed.feed("10G<Space>x");
+    settlePicker(&ed);
+    try testing.expectEqual(1, ed.picker.?.selected);
+    try ed.feed("<Esc>");
+    // A line without one: the first row, as before.
+    try ed.feed("5G<Space>x");
+    settlePicker(&ed);
+    try testing.expectEqual(0, ed.picker.?.selected);
+    try ed.feed("<Esc>");
+}
+
+test "moving through the errors list takes the window to each error; Esc goes back, Enter stays" {
+    var ed = try testEditor("");
+    defer ed.deinit();
+    try ed.openFile("src/editing/pairs.zig");
+    const Diagnostic = @import("../lsp/Lsp.zig").Diagnostic;
+    const diags = try ed.gpa.alloc(Diagnostic, 2);
+    diags[0] = .{ .line = 2, .col = 4, .end_line = 2, .end_col = 5, .severity = .err, .message = try ed.gpa.dupe(u8, "expected type 'u8'") };
+    diags[1] = .{ .line = 9, .col = 0, .end_line = 9, .end_col = 3, .severity = .err, .message = try ed.gpa.dupe(u8, "unused local constant") };
+    try ed.check_results.append(ed.gpa, .{ .buffer = ed.buffer, .diags = diags, .libc = false });
+    try ed.feed("5G<Space>x");
+    settlePicker(&ed);
+    // Opening it moves nothing.
+    try testing.expectEqual(4, ed.cursorLine());
+    try ed.feed("j");
+    settlePicker(&ed);
+    try testing.expectEqual(9, ed.cursorLine());
+    try testing.expectEqual(.diagnostics, ed.picker.?.kind);
+    try ed.feed("k");
+    settlePicker(&ed);
+    try testing.expectEqual(2, ed.cursorLine());
+    try ed.feed("<Esc>");
+    if (ed.picker != null) try ed.feed("<Esc>");
+    try testing.expectEqual(4, ed.cursorLine());
+    try ed.feed("<Space>x");
+    settlePicker(&ed);
+    try ed.feed("j");
+    settlePicker(&ed);
+    try ed.feed("<CR>");
+    try testing.expectEqual(null, ed.picker);
+    try testing.expectEqual(9, ed.cursorLine());
+}
+
+test "SPC x n goes to the next error from the cursor, SPC x N to the one before" {
+    var ed = try testEditor("");
+    defer ed.deinit();
+    try ed.openFile("src/editing/pairs.zig");
+    const Diagnostic = @import("../lsp/Lsp.zig").Diagnostic;
+    const diags = try ed.gpa.alloc(Diagnostic, 2);
+    diags[0] = .{ .line = 2, .col = 4, .end_line = 2, .end_col = 5, .severity = .err, .message = try ed.gpa.dupe(u8, "expected type 'u8'") };
+    diags[1] = .{ .line = 9, .col = 0, .end_line = 9, .end_col = 3, .severity = .err, .message = try ed.gpa.dupe(u8, "unused local constant") };
+    try ed.check_results.append(ed.gpa, .{ .buffer = ed.buffer, .diags = diags, .libc = false });
+    try ed.feed("5G<Space>xn");
+    try testing.expectEqual(null, ed.picker);
+    try testing.expectEqual(.normal, ed.mode);
+    try testing.expectEqual(9, ed.cursorLine());
+    try ed.feed("<Space>xN");
+    try testing.expectEqual(null, ed.picker);
+    try testing.expectEqual(2, ed.cursorLine());
+}
+
+test "y in the errors list copies the row with its whole message, Y every row" {
+    var ed = try testEditor("");
+    defer ed.deinit();
+    try ed.openFile("src/editing/pairs.zig");
+    const Diagnostic = @import("../lsp/Lsp.zig").Diagnostic;
+    const diags = try ed.gpa.alloc(Diagnostic, 2);
+    diags[0] = .{ .line = 2, .col = 4, .end_line = 2, .end_col = 5, .severity = .err, .message = try ed.gpa.dupe(u8, "expected type 'u8'\nnote: found 'u16'") };
+    diags[1] = .{ .line = 9, .col = 0, .end_line = 9, .end_col = 3, .severity = .err, .message = try ed.gpa.dupe(u8, "unused local constant") };
+    try ed.check_results.append(ed.gpa, .{ .buffer = ed.buffer, .diags = diags, .libc = false });
+    try ed.feed("<Space>x");
+    settlePicker(&ed);
+    try ed.feed("y");
+    try testing.expectEqualStrings("src/editing/pairs.zig:3:5: expected type 'u8'\nnote: found 'u16'", ed.registers.get(null).?.text);
+    try testing.expectEqual(.diagnostics, ed.picker.?.kind);
+    try ed.feed("Y");
+    try testing.expectEqualStrings("src/editing/pairs.zig:3:5: expected type 'u8'\nnote: found 'u16'\nsrc/editing/pairs.zig:10:1: unused local constant", ed.registers.get(null).?.text);
+    try ed.feed("<Esc>");
+}
+
 test "the start screen's title carries the version from build.zig.zon" {
     const sources = @import("../picker/sources.zig");
     const version = @import("../version.zig");
@@ -860,4 +949,105 @@ test "mouse: the wheel goes through the SQL results, a picker's rows, and scroll
         try testing.expectEqual(1, ed.picker.?.selected);
     }
     try ed.feed("<Esc><Esc>");
+}
+
+test "; after SPC f f opened another file goes back to the place left" {
+    var ed = try testEditor("");
+    defer ed.deinit();
+    try ed.openFile("src/editing/pairs.zig");
+    try ed.feed("10G<Space>ff");
+    settlePicker(&ed);
+    try ed.feed("build.zig.zon");
+    for (0..50) |_| {
+        settlePicker(&ed);
+        if (ed.picker.?.snap.done and ed.picker.?.isCurrent()) break;
+        std.Io.sleep(ed.io, .fromMilliseconds(20), .awake) catch {};
+    }
+    try ed.feed("<CR>");
+    try testing.expect(std.mem.endsWith(u8, ed.buffer.path.?, "build.zig.zon"));
+    try ed.feed(";");
+    try testing.expect(std.mem.endsWith(u8, ed.buffer.path.?, "pairs.zig"));
+    try testing.expectEqual(9, ed.cursorLine());
+    // And again: back to the file it opened.
+    try ed.feed(";");
+    try testing.expect(std.mem.endsWith(u8, ed.buffer.path.?, "build.zig.zon"));
+}
+
+test "n / N go on through what was stepped through last: errors after SPC x n, the search again after /" {
+    var ed = try testEditor("");
+    defer ed.deinit();
+    try ed.openFile("src/editing/pairs.zig");
+    const Diagnostic = @import("../lsp/Lsp.zig").Diagnostic;
+    const diags = try ed.gpa.alloc(Diagnostic, 3);
+    diags[0] = .{ .line = 2, .col = 0, .end_line = 2, .end_col = 5, .severity = .err, .message = try ed.gpa.dupe(u8, "one") };
+    diags[1] = .{ .line = 9, .col = 0, .end_line = 9, .end_col = 3, .severity = .err, .message = try ed.gpa.dupe(u8, "two") };
+    diags[2] = .{ .line = 14, .col = 0, .end_line = 14, .end_col = 3, .severity = .err, .message = try ed.gpa.dupe(u8, "three") };
+    try ed.check_results.append(ed.gpa, .{ .buffer = ed.buffer, .diags = diags, .libc = false });
+    try ed.feed("gg<Space>xn");
+    try testing.expectEqual(2, ed.cursorLine());
+    try ed.feed("n");
+    try testing.expectEqual(9, ed.cursorLine());
+    try ed.feed("n");
+    try testing.expectEqual(14, ed.cursorLine());
+    try ed.feed("N");
+    try testing.expectEqual(9, ed.cursorLine());
+    // Enter on a row of the errors list: the same.
+    try ed.feed("gg<Space>x");
+    settlePicker(&ed);
+    try ed.feed("<CR>n");
+    try testing.expectEqual(9, ed.cursorLine());
+    // A search takes n back.
+    try ed.feed("gg/const<CR>");
+    const first = ed.view.cursor;
+    try ed.feed("n");
+    try testing.expect(ed.view.cursor > first);
+    try testing.expect(std.mem.startsWith(u8, ed.text().slice(ed.view.cursor, ed.view.cursor + 5), "const"));
+    // And every pair names commands that exist.
+    const commands = @import("../commands.zig");
+    for (Editor.stepping.pairs) |p| {
+        try testing.expect(commands.find(p.next) != null);
+        try testing.expect(commands.find(p.prev) != null);
+        for (p.starts) |s| try testing.expect(commands.find(s) != null);
+    }
+}
+
+test "SPC w n goes round the windows, n on and N back" {
+    var ed = try testEditor("a\nb");
+    defer ed.deinit();
+    try ed.feed("<cmd:split_right><cmd:split_right>");
+    const start = ed.window;
+    try ed.feed("<Space>wn");
+    try testing.expectEqual(null, ed.picker);
+    const second = ed.window;
+    try testing.expect(second != start);
+    try ed.feed("n");
+    try testing.expect(ed.window != second and ed.window != start);
+    try ed.feed("N");
+    try testing.expectEqual(second, ed.window);
+    try ed.feed("N");
+    try testing.expectEqual(start, ed.window);
+}
+
+test "Enter on a row of a search of the file: n goes to the row after it, N back" {
+    var ed = try testEditor("");
+    defer ed.deinit();
+    try ed.openFile("src/editing/pairs.zig");
+    try ed.feed("<cmd:search_buffer>import");
+    for (0..50) |_| {
+        settlePicker(&ed);
+        if (ed.picker.?.snap.done and ed.picker.?.isCurrent()) break;
+        std.Io.sleep(ed.io, .fromMilliseconds(20), .awake) catch {};
+    }
+    try testing.expect(ed.picker.?.rowCount() >= 3);
+    try ed.feed("<CR>");
+    try testing.expectEqual(.rows, ed.step.kind);
+    const a = ed.cursorLine();
+    try ed.feed("n");
+    const b = ed.cursorLine();
+    try testing.expect(a != b);
+    try ed.feed("n");
+    const c = ed.cursorLine();
+    try testing.expect(c != a and c != b);
+    try ed.feed("N");
+    try testing.expectEqual(b, ed.cursorLine());
 }

@@ -106,6 +106,7 @@ pub const Jumps = struct {
 /// `SPC f q`: the quickfix list, a picker like any other: each entry with
 /// its file and line number, previewed at that line.
 pub const Quickfix = struct {
+    pub const step = .quickfix;
     pub const title = "Quickfix";
     pub const prefix: ?u8 = null;
     pub const start_mode: StartMode = .normal;
@@ -117,6 +118,8 @@ pub const Quickfix = struct {
             try items.append(.{ .text = q.text, .detail = detail, .id = @intCast(i) });
         }
     }
+
+    pub const item_actions = sources.copyActions(@This());
 
     pub fn accept(ed: *Editor, item: Item) !void {
         try quickfix_list.goQuickfix(ed, item.id);

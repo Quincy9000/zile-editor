@@ -22,6 +22,8 @@ const previewDetail = @import("search.zig").previewDetail;
 
 /// Definitions / references from the language server (`ed.locations`).
 pub const Locations = struct {
+    /// Enter on a row: `n` / `N` go on through the rows after and before it.
+    pub const step = .rows;
     pub const title = "Locations";
     pub const prefix: ?u8 = null;
     pub const start_mode: StartMode = .normal;
@@ -86,6 +88,36 @@ pub const Diagnostics = struct {
         }
     }
 
+    /// The whole message of a row (it shows the first line only).
+    pub fn fullText(ed: *Editor, item: Item) []const u8 {
+        var detail: [std.fs.max_path_bytes + 32]u8 = undefined;
+        for (ed.lsps.items) |l| {
+            for (l.diagnostics.keys(), l.diagnostics.values()) |path, list| {
+                if (!std.mem.startsWith(u8, item.detail, path)) continue;
+                for (list) |d| if (isRow(&detail, item, path, d)) return d.message;
+            }
+        }
+        for (ed.check_results.items) |r| {
+            const path = r.buffer.path orelse continue;
+            for (r.diags) |d| if (isRow(&detail, item, path, d)) return d.message;
+        }
+        return item.text;
+    }
+
+    fn isRow(buf: []u8, item: Item, path: []const u8, d: anytype) bool {
+        const where = std.fmt.bufPrint(buf, "{s}:{d}:{d}", .{ path, d.line + 1, d.col + 1 }) catch return false;
+        return std.mem.eql(u8, where, item.detail) and std.mem.eql(u8, std.mem.sliceTo(d.message, '\n'), item.text);
+    }
+
+    /// `n` / `N`: `SPC x n` is a command of its own, to the next error
+    /// from the cursor (the list closes), `SPC x N` the one before.
+    pub const step = .errors;
+
+    pub const item_actions = sources.copyActions(@This()) ++ [_]sources.Action{
+        .{ .label = "next error", .key = 'n', .any = true, .run = sources.command("next_diagnostic") },
+        .{ .label = "previous error", .key = 'N', .any = true, .run = sources.command("previous_diagnostic") },
+    };
+
     pub const accept = jumpToDetail;
     pub const preview = previewDetail;
     pub const location = detailLocation;
@@ -93,6 +125,8 @@ pub const Diagnostics = struct {
 
 /// `SPC f s`: the current file's symbols (`ed.symbols`), in document order.
 pub const Symbols = struct {
+    /// Enter on a row: `n` / `N` go on through the rows after and before it.
+    pub const step = .rows;
     pub const title = "Symbols";
     pub const prefix: ?u8 = '@';
     pub const start_mode: StartMode = .insert;
@@ -152,6 +186,8 @@ pub const CodeActions = struct {
 /// `SPC f w`: symbols across the project. The language server searches as
 /// you type (`prompts.inputChanged` asks it; its answer refills the list).
 pub const WorkspaceSymbols = struct {
+    /// Enter on a row: `n` / `N` go on through the rows after and before it.
+    pub const step = .rows;
     pub const title = "Project symbols";
     pub const prefix: ?u8 = null;
     pub const start_mode: StartMode = .insert;
