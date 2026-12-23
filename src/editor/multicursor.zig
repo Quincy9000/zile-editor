@@ -113,6 +113,11 @@ pub fn shiftCursors(ed: *Editor, start: usize, end: usize, inserted: usize) void
     }
     for (ed.jumps.items) |*j| if (j.buffer == ed.buffer) S.shift(&j.pos, start, end, inserted);
     for (ed.marks.items) |*m| if (m.buffer == ed.buffer) S.shift(&m.pos, start, end, inserted);
+    // What a counted insert has typed (`3i`): an edit before it moves it.
+    if (ed.mode == .insert and ed.insert.repeat.times > 1) {
+        const from = &ed.insert.repeat.from;
+        if (from.* > start or (from.* == start and end > start)) S.shift(from, start, end, inserted);
+    }
     // Placeholders grow with typing at their end, not their start.
     if (ed.snippet) |sn| if (sn.buffer == ed.buffer) for (sn.stops) |*r| {
         if (start == end and inserted > 0) {

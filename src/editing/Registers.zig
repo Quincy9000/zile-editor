@@ -165,6 +165,12 @@ pub fn get(r: *Registers, name: ?u8) ?Value {
     return .{ .text = s.text.items, .linewise = s.linewise, .block = block, .block_width = if (block) r.block_width else 0 };
 }
 
+/// What register `name` holds, to show it (the clipboard's isn't read).
+pub fn peek(r: *const Registers, name: u8) []const u8 {
+    const slot = if (name == '"') r.unnamed else slotOf(name) orelse return "";
+    return r.slots[slot].text.items;
+}
+
 fn setClipboard(r: *Registers, text: []const u8, linewise: bool) void {
     const cb = r.clipboard orelse return;
     cb.set(r.gpa, text);

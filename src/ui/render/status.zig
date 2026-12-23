@@ -64,7 +64,7 @@ pub fn drawStatus(ed: *Editor, font: *const Font, theme: *const Theme, l: Layout
         .run => .{ " RUN ", theme.mode_insert },
     } else switch (ed.mode) {
         .normal => .{ " NORMAL ", theme.mode_normal },
-        .insert => .{ " INSERT ", theme.mode_insert },
+        .insert => if (ed.insert.over.on) .{ " REPLACE ", theme.mode_insert } else .{ " INSERT ", theme.mode_insert },
         .picker => .{ " PICKER ", theme.mode_picker },
         .picker_normal => .{ " PICKER ", theme.mode_normal },
         .visual => if (ed.visual.block) .{ " V-BLOCK ", theme.mode_visual } else if (ed.visual.line) .{ " V-LINE ", theme.mode_visual } else .{ " VISUAL ", theme.mode_visual },
@@ -76,7 +76,7 @@ pub fn drawStatus(ed: *Editor, font: *const Font, theme: *const Theme, l: Layout
             .rename => .{ " RENAME ", theme.mode_insert },
             .replace => .{ " REPLACE ", theme.mode_insert },
             .git_commit, .git_remote => .{ " GIT ", theme.mode_insert },
-            .run_on_save => .{ " RUN ", theme.mode_insert },
+            .run_on_save, .filter => .{ " RUN ", theme.mode_insert },
             .new_file, .save_as, .rename_file, .copy_file, .new_pad, .rename_pad => .{ " FILE ", theme.mode_insert },
             .browse_new_folder, .browse_new_file, .browse_rename, .browse_move => .{ " FILE ", theme.mode_insert },
         },
@@ -206,7 +206,7 @@ fn writeRight(ed: *Editor, w: *std.Io.Writer) std.Io.Writer.Error!void {
     var fill_buf: [64]u8 = undefined;
     const filling = Editor.ai_fill.indicator(ed, &fill_buf);
     if (filling.len > 0) try w.print("{s}   ", .{filling});
-    // Insert mode's Ctrl-v / Ctrl-k waiting for its keys.
+    // Insert mode's Ctrl-v / Ctrl-k / Ctrl-r waiting for its keys.
     var pending_buf: [16]u8 = undefined;
     const waiting = Editor.insert_keys.indicator(ed, &pending_buf);
     if (waiting.len > 0) try w.print("{s}   ", .{waiting});

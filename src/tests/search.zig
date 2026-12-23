@@ -155,10 +155,10 @@ test "replace: SPC c, a regex with a group, whole words, Tab between the fields"
 test ". and , continue a snipe too" {
     var ed = try testEditor("foo bar baz\nqux bar");
     defer ed.deinit();
-    try ed.feed("tbar<CR>");
+    try ed.feed("tba<CR>");
     try testing.expectEqual(4, ed.view.cursor);
     try ed.feed(".");
-    try testing.expectEqual(16, ed.view.cursor); // the next "bar"
+    try testing.expectEqual(8, ed.view.cursor); // the next "ba"
     try ed.feed(",");
     try testing.expectEqual(4, ed.view.cursor);
     try ed.feed("x.");
@@ -189,32 +189,61 @@ test "search: incremental /, n, N, *, Esc restores, d/ as motion" {
     try expectText(&ed, "alpha");
 }
 
-test "snipe: jumps when one match is left, RET takes the first, n continues" {
+test "snipe: two characters always, then it jumps to the only match; RET takes the nearest, n continues" {
     var ed = try testEditor("foo bar baz\nqux bar");
     defer ed.deinit();
-    try ed.feed("tba");
-    try testing.expectEqual(.search, ed.mode); // three matches: keep typing
-    try ed.feed("z");
-    try testing.expectEqual(.normal, ed.mode); // only "baz" left: jumped
-    try testing.expectEqual(8, ed.view.cursor);
+    try ed.feed("tq"); // only one 'q', but one character never jumps
+    try testing.expectEqual(.search, ed.mode);
+    try testing.expectEqual(12, ed.view.cursor); // shown while typing
+    try testing.expectEqual(0, prompts.snipeLabels(&ed).len);
+    try ed.feed("u");
+    try testing.expectEqual(.normal, ed.mode); // the second one: jumped
+    try testing.expectEqual(12, ed.view.cursor);
 
-    try ed.feed("ggtbar<CR>");
+    try ed.feed("ggtba");
+    try testing.expectEqual(.search, ed.mode); // three matches: a key each
+    try testing.expectEqual(3, prompts.snipeLabels(&ed).len);
+    try ed.feed("z"); // no third character: not "baz", and `z` is no label here
+    try testing.expectEqual(.search, ed.mode);
+    try testing.expectEqualStrings("ba", ed.search_prompt.?.input.items());
+    try testing.expectEqual(4, ed.view.cursor);
+    try ed.feed("<BS>o"); // the second character again
+    try testing.expectEqual(.search, ed.mode); // "bo" is nowhere: stays open
+    try ed.feed("<BS>a<CR>");
     try testing.expectEqual(4, ed.view.cursor);
     try ed.feed("n");
-    try testing.expectEqual(16, ed.view.cursor);
+    try testing.expectEqual(8, ed.view.cursor);
 
-    try ed.feed("ggtq<Esc>"); // only one 'q': jumps on the first key
+    try ed.feed("ggtq<CR>"); // <CR> after one character takes the nearest
     try testing.expectEqual(12, ed.view.cursor);
     try ed.feed("gg");
-    try ed.feed("tw<Esc>"); // no 'w' anywhere: Esc puts the cursor back
+    try ed.feed("twx<Esc>"); // no "wx" anywhere: Esc puts the cursor back
     try testing.expectEqual(0, ed.view.cursor);
     try testing.expectEqual(.normal, ed.mode);
+}
+
+test "n / N are the search again after / or a snipe, whatever they stepped through before" {
+    var ed = try testEditor("alpha beta\ngamma beta\nbeta alpha");
+    defer ed.deinit();
+    try ed.feed("fan"); // n goes on through the find (f starts at the line's first)
+    try testing.expectEqual(4, ed.view.cursor);
+    try ed.feed("gg/beta<CR>");
+    try testing.expectEqual(6, ed.view.cursor);
+    try ed.feed("n"); // the search's next match, not the find's
+    try testing.expectEqual(17, ed.view.cursor);
+    try ed.feed("ggfa");
+    try ed.feed("tga"); // the only "ga": jumps
+    try testing.expectEqual(11, ed.view.cursor);
+    try ed.feed("ggfa");
+    try ed.feed("tbeh"); // three: the second nearest's key
+    try ed.feed("n");
+    try testing.expectEqual(22, ed.view.cursor);
 }
 
 test "snipe goes to the nearest match, before the cursor or after" {
     var ed = try testEditor("bar one\ntwo\nthree\nx bar bar\nfour\nfive bar");
     defer ed.deinit();
-    try ed.feed("jjjjtbar"); // on "four": the line above is nearest
+    try ed.feed("jjjjtba"); // on "four": the line above is nearest
     try testing.expectEqual(.search, ed.mode);
     try testing.expectEqual(24, ed.view.cursor); // shown while typing
     try ed.feed("<CR>");
@@ -228,8 +257,9 @@ test "snipe goes to the nearest match, before the cursor or after" {
 test "snipe: keys beside the matches jump to them, nearest first" {
     var ed = try testEditor("foo bar baz\nqux bar");
     defer ed.deinit();
-    try ed.feed("tba");
-    // `r` and `z` could be the next letter typed, so they are no labels.
+    try ed.feed("tb");
+    try testing.expectEqual(0, prompts.snipeLabels(&ed).len); // none before the second character
+    try ed.feed("a");
     const labels = prompts.snipeLabels(&ed);
     try testing.expectEqual(3, labels.len);
     try testing.expectEqual(4, labels[0].pos);
@@ -247,7 +277,7 @@ test "snipe and / work after an operator" {
     var ed = try testEditor("alpha beta gamma");
     defer ed.deinit();
     // (`ds`/`cs`/`ys` are surround; other operators take the snipe motion.)
-    try ed.feed("gUsg");
+    try ed.feed("gUsga");
     try expectText(&ed, "ALPHA BETA gamma");
     try ed.feed("u0d/mm<CR>");
     try expectText(&ed, "mma");

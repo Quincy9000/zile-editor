@@ -129,6 +129,7 @@ pub const CodeMenu = Menu("Code", &.{
     .{ .key = 'c', .label = "Colour wheel (the colour here)", .command = "pick_color" },
     .{ .key = 'm', .label = "Manual pages", .command = "man_pages" },
     .{ .key = 't', .label = "Write a todo tag", .command = "todo_tag" },
+    .{ .key = 'R', .label = "Restart the language server", .command = "restart_language_server" },
     .{ .key = 'W', .label = "Trim trailing whitespace", .command = "trim_trailing_whitespace" },
 });
 

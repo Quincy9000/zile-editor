@@ -9,6 +9,7 @@ const Items = @import("../Items.zig");
 const Item = Items.Item;
 const state_files = @import("../../editor/state_files.zig");
 const formatting = @import("../../editor/formatting.zig");
+const jumplist = @import("../../editor/jumplist.zig");
 const file_ops = @import("../../editor/file_ops.zig");
 const project_ops = @import("../../editor/project_ops.zig");
 
@@ -356,6 +357,17 @@ pub const Buffers = struct {
         try OpenRows.fill(ed, items, false);
     }
 
+    /// Enter with no row gone to (the list opens on the buffer you're in,
+    /// the first row, as the windows do): the buffer you were in before.
+    pub fn acceptUnchosen(ed: *Editor, _: ?Item) anyerror!void {
+        const order = try formatting.buffersByRecency(ed, ed.gpa);
+        defer ed.gpa.free(order);
+        for (order) |b| if (b != ed.buffer) {
+            jumplist.pushJump(ed);
+            return ed.switchTo(b);
+        };
+    }
+
     pub const accept = OpenRows.accept;
     pub const preview = OpenRows.preview;
     pub const item_actions = OpenRows.actions;
@@ -375,22 +387,19 @@ pub const OpenRows = struct {
         return item.id & flag != 0;
     }
 
-    /// The open buffers, most recently used first, the current one last.
-    /// `relative`: paths relative to the picker's project, as Files lists
-    /// them (so the project's own row for the file is dropped).
+    /// The open buffers, most recently used first. The one you're in:
+    /// first in Buffers (as your window is in the windows; `x` is on it,
+    /// Enter with no row gone to is the one after it), last among Files'
+    /// rows. `relative`: paths relative to the picker's project, as Files
+    /// lists them (so the project's own row for the file is dropped).
     fn fill(ed: *Editor, items: *Items, relative: bool) !void {
         const order = try formatting.buffersByRecency(ed, ed.gpa);
         defer ed.gpa.free(order);
-        var rest: ?*@import("../../core/Buffer.zig") = null;
+        if (!relative) try append(ed, items, ed.buffer, relative);
         for (order) |b| {
-            // The one you're in last (`SPC b Enter` flips to the previous).
-            if (b == ed.buffer) {
-                rest = b;
-                continue;
-            }
-            try append(ed, items, b, relative);
+            if (b != ed.buffer) try append(ed, items, b, relative);
         }
-        if (rest) |b| try append(ed, items, b, relative);
+        if (relative) try append(ed, items, ed.buffer, relative);
     }
 
     fn append(ed: *Editor, items: *Items, b: *@import("../../core/Buffer.zig"), relative: bool) !void {

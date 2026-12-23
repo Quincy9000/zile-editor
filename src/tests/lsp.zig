@@ -47,6 +47,25 @@ test "a language server that exits is restarted a few times, then left" {
     try testing.expect(std.mem.indexOf(u8, ed.toasts.items[ed.toasts.items.len - 1].text(), "not restarting") != null);
 }
 
+test "SPC l R: a server that was given up on is tried again; said when the file has none" {
+    var ed = try testEditorAs("x.zig", "const a = 1;");
+    defer ed.deinit();
+    const i = @import("../lsp/Lsp.zig").serverFor(ed.buffer).?;
+    ed.lsp_health.failed[i] = true;
+    ed.lsp_health.missing[i] = true;
+    ed.lsp_health.restarts[i] = lsp_ops.max_lsp_restarts;
+    try ed.feed("<Space>lR");
+    try testing.expectEqual(null, ed.picker);
+    try testing.expect(!ed.lsp_health.failed[i] and !ed.lsp_health.missing[i]);
+    try testing.expectEqual(0, ed.lsp_health.restarts[i]);
+    try testing.expect(std.mem.endsWith(u8, ed.message.text(), ": restarting..."));
+
+    var plain = try testEditorAs("x.unknown", "a");
+    defer plain.deinit();
+    try plain.feed("<cmd:restart_language_server>");
+    try testing.expectEqualStrings("no language server for this file", plain.message.text());
+}
+
 test "tags: > closes, </ closes the open one, Enter splits, void and self-closing stay" {
     {
         var ed = try testEditorAs("x.html", "");
@@ -978,6 +997,40 @@ test "diagnostics: a long message wraps onto rows under its line, which j skips"
     ed.options.diagnostic_text = false;
     try ed.feed("j");
     try testing.expectEqual(1, row_model.subRows(&ed, 0));
+}
+
+test "diagnostics: scrolling goes on past the cursor's line and the rows of its error" {
+    for ([_]bool{ true, false }) |wrap| for ([_]usize{ 0, 3 }) |so| for ([_]isize{ 1, 3 }) |step| {
+        var text: [80]u8 = undefined;
+        for (&text, 0..) |*c, i| c.* = if (i % 2 == 0) 'x' else '\n';
+        var ed = try testEditor(&text);
+        defer ed.deinit();
+        ed.options.wrap = wrap;
+        ed.options.scrolloff = so;
+        ed.setViewSize(10, 40);
+        const diags = try ed.gpa.alloc(Lsp.Diagnostic, 2);
+        for (diags, [_]u32{ 5, 6 }) |*d, line| d.* = .{ .line = line, .col = 0, .end_line = line, .end_col = 1, .severity = .err, .message = try ed.gpa.dupe(u8, "expected type 'u8', found 'comptime_int' because of reasons that take more than one row, or two, or even three of them") };
+        try ed.check_results.append(ed.gpa, .{ .buffer = ed.buffer, .diags = diags, .libc = false });
+        // Down over both, the view settled after each step as each frame does.
+        while (ed.view.top < 15) {
+            const before = ed.view.top;
+            ed.scrollLines(step);
+            ed.scrollToCursor();
+            try testing.expect(ed.view.top > before);
+        }
+        // And back up.
+        while (ed.view.top > 0) {
+            const before = ed.view.top;
+            ed.scrollLines(-step);
+            ed.scrollToCursor();
+            try testing.expect(ed.view.top < before);
+        }
+        // <C-e> with the error's line at the top of the window.
+        try ed.feed("6Gzt");
+        const before = ed.view.top;
+        try ed.feed("<C-e>");
+        try testing.expect(ed.view.top > before);
+    };
 }
 
 test "a file reloaded after an outside edit: the mouse's place over its old text is not used" {

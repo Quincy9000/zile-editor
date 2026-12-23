@@ -11,6 +11,9 @@ const letters = @import("../core/letters.zig");
 const textobjects = @import("../core/textobjects.zig");
 const Registers = @import("Registers.zig");
 const textops = @import("textops.zig");
+const wrapping = @import("wrapping.zig");
+const reindenting = @import("../editor/reindenting.zig");
+const filtering = @import("../editor/filtering.zig");
 const jumplist = @import("../editor/jumplist.zig");
 const indenting = @import("../editor/indenting.zig");
 const row_model = @import("../editor/row_model.zig");
@@ -39,6 +42,12 @@ pub const Operator = enum {
     multiply,
     /// `ga`: waits for a character, then lines the range's lines up on it.
     @"align",
+    /// `=`: indents the lines by the brackets they are in.
+    reindent,
+    /// `gq`: breaks the lines' text again to fit (`textwidth`).
+    wrap,
+    /// `!`: asks for a shell command, which the lines go through.
+    filter,
 };
 
 /// How a motion's span becomes a range (`:h exclusive`, `:h linewise`).
@@ -95,6 +104,9 @@ pub fn apply(ed: *Editor, op: Operator, range: Range, register: ?u8) !void {
     switch (op) {
         .surround => return ed.awaitSurroundChar(r),
         .@"align" => return ed.awaitAlignChar(r),
+        .reindent => try reindenting.reindent(ed, r),
+        .wrap => try wrapping.wrap(ed, r),
+        .filter => filtering.ask(ed, r),
         .comment => {
             const t = ed.text();
             try textops.toggleComment(ed, t.lineOf(r.start), lastLine(t, r));

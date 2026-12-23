@@ -25,6 +25,7 @@ pub const commands = [_]Command{
     .{ .name = "insert_line_end", .doc = "Insert at line end", .run = insertAt(lineEndPos), .repeat = true },
     .{ .name = "open_below", .doc = "Open line below", .run = openLine(.below), .repeat = true, .ghost = true },
     .{ .name = "open_above", .doc = "Open line above", .run = openLine(.above), .repeat = true, .ghost = true },
+    .{ .name = "type_over", .doc = "Type over the text", .run = typeOver, .repeat = true },
     .{ .name = "normal_mode", .doc = "Normal mode", .run = normalMode },
 
     // In insert mode
@@ -36,6 +37,7 @@ pub const commands = [_]Command{
     .{ .name = "insert_again", .doc = "Insert: what was typed last time, again", .run = insertKey(.again), .hidden = true },
     .{ .name = "insert_literal", .doc = "Insert: the next key as it is (u and hex digits: a codepoint)", .run = insertKey(.literal), .hidden = true },
     .{ .name = "insert_digraph", .doc = "Insert: a digraph (two keys, as e' for é)", .run = insertKey(.digraph), .hidden = true },
+    .{ .name = "insert_register", .doc = "Insert: a register's text", .run = insertKey(.register), .hidden = true },
     .{ .name = "insert_above", .doc = "Insert: the character above (or accept the completion)", .run = insertKey(.above), .hidden = true },
     .{ .name = "insert_below", .doc = "Insert: the character below (or close the completion)", .run = insertKey(.below), .hidden = true },
     .{ .name = "insert_indent", .doc = "Insert: indent the line", .run = insertKey(.indent), .hidden = true },
@@ -52,6 +54,7 @@ fn insertAt(comptime target: Position) Handler {
             const pos = target(c.ed);
             c.ed.setMode(.insert);
             c.ed.setCursor(pos);
+            Editor.insert_keys.repeatInsert(c.ed, c.count, false);
         }
     }.run;
 }
@@ -133,8 +136,15 @@ fn openLine(comptime asked: OpenWhere) Handler {
                     ed.setCursor(after_indent);
                 },
             }
+            Editor.insert_keys.repeatInsert(ed, c.count, true);
         }
     }.run;
+}
+
+/// `R`.
+fn typeOver(c: Context) !void {
+    Editor.insert_keys.beginOvertype(c.ed);
+    Editor.insert_keys.repeatInsert(c.ed, c.count, false);
 }
 
 fn copyIndent(ed: *Editor, line: usize, buf: []u8) []const u8 {
@@ -149,6 +159,7 @@ fn normalMode(c: Context) !void {
     const ed = c.ed;
     // Arguments never filled in don't stay behind as text.
     try snippet_ops.dropUnfilledPlaceholders(ed);
+    try Editor.insert_keys.finishRepeat(ed);
     // Like vim, leaving insert mode steps back onto the last inserted char.
     const pos = leftInLine(ed.text(), ed.view.cursor);
     ed.setMode(.normal);
@@ -169,7 +180,7 @@ fn deleteBy(comptime step: fn (*const Text, usize) usize) Handler {
 }
 
 /// Insert mode's own keys (`editor/insert_keys.zig`).
-fn insertKey(comptime what: enum { delete_word, delete_line, again, literal, digraph, above, below, indent, dedent }) Handler {
+fn insertKey(comptime what: enum { delete_word, delete_line, again, literal, digraph, register, above, below, indent, dedent }) Handler {
     return &struct {
         fn run(c: Context) anyerror!void {
             const ed = c.ed;
@@ -180,6 +191,7 @@ fn insertKey(comptime what: enum { delete_word, delete_line, again, literal, dig
                 .again => try ik.again(ed),
                 .literal => ik.begin(ed, .literal),
                 .digraph => ik.begin(ed, .{ .digraph = null }),
+                .register => ik.begin(ed, .register),
                 .above => if (!try ik.popupKey(ed, true)) try ik.copyFrom(ed, true),
                 .below => if (!try ik.popupKey(ed, false)) try ik.copyFrom(ed, false),
                 .indent => try ik.shift(ed, true),
@@ -214,6 +226,7 @@ fn snippetPrevious(c: Context) !void {
 
 /// <BS>: a fresh placeholder goes whole, else one character.
 fn deleteBackward(c: Context) !void {
+    if (c.ed.insert.over.on) return Editor.insert_keys.untypeOver(c.ed);
     if (try snippet_ops.snippetBackspace(c.ed)) return;
     try deleteBy(motions.prevChar)(c);
 }

@@ -69,6 +69,9 @@ pub fn formatExternal(ed: *Editor, then_save: bool) !void {
 pub fn replaceTextKeepingCursor(ed: *Editor, new: []const u8) !void {
     const t = ed.text();
     if (std.mem.eql(u8, t.slice(0, t.len()), new)) return;
+    // (`g;` goes to what you changed, not to what a formatter did.)
+    ed.buffer.places.quiet = true;
+    defer ed.buffer.places.quiet = false;
     const new_text = try Text.init(ed.gpa, new);
     var nt = new_text;
     defer nt.deinit(ed.gpa);
@@ -135,6 +138,8 @@ pub fn applyFormatEdits(ed: *Editor, b: *Buffer, edits: []const Lsp.TextEdit, th
         return;
     }
     if (b != ed.buffer) return; // switched away meanwhile: leave it
+    b.places.quiet = true;
+    defer b.places.quiet = false;
     const t = ed.text();
     const line = ed.cursorLine();
     const col = ed.view.cursor - t.lineStart(line);

@@ -177,7 +177,7 @@ test "SPC q s saves every modified buffer, then quits; SPC q q checks all buffer
     try ed.openFile(a);
     try ed.feed("ialpha<Esc>");
     try ed.openFile(b);
-    try ed.feed("ibeta<Esc>[b"); // back to a.txt, which is saved? no: both modified
+    try ed.feed("ibeta<Esc>gNb"); // back to a.txt, which is saved? no: both modified
     try ed.feed("<Space>qq");
     try testing.expect(!ed.should_quit); // a.txt is unsaved: not closed
     try ed.feed("<Space>qs");

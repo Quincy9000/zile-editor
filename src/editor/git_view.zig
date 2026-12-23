@@ -119,6 +119,41 @@ pub fn restoreChange(ed: *Editor, path: []const u8, line: usize) !void {
     ed.setMessage(.info, "restored from HEAD (u brings your lines back)", .{});
 }
 
+/// `r` in the list of changes: the change at `line` (0-based) of `path` is
+/// undone where it stands, HEAD's lines put back and the file saved (the
+/// list is of the files as they are saved), the window left where it was.
+/// In the file, `u` brings the lines back. False: nothing was undone.
+pub fn undoChange(ed: *Editor, path: []const u8, line: usize) !bool {
+    const from = ed.buffer;
+    const cursor = ed.view.cursor;
+    const top = ed.view.top;
+    try ed.moveTo(path, line, 0);
+    const b = ed.buffer;
+    defer {
+        // Back where you were (the same file: on the line you were on).
+        for (ed.buffers.items) |o| if (o == from) {
+            ed.switchTo(from);
+            break;
+        };
+        if (ed.buffer == from) {
+            ed.setCursor(@min(cursor, ed.text().len()));
+            ed.view.top = top;
+        }
+    }
+    git_ops.updateGit(ed);
+    const h = git_ops.hunkAtCursor(ed) orelse {
+        ed.setMessage(.info, "no change here any more", .{});
+        return false;
+    };
+    try git_ops.restoreHunk(ed, h);
+    // One step of the file's undo, as a key in it would have made.
+    b.history.commit(ed.gpa) catch {};
+    b.modified = b.history.isModified();
+    if (!@import("file_ops.zig").writeBuffer(ed, b)) return false;
+    ed.setMessage(.info, "undone, and {s} saved (u in the file brings the lines back)", .{b.displayName()});
+    return true;
+}
+
 /// The whole of `path` as HEAD has it: in its buffer, undoable (a deleted
 /// file is put back by git).
 pub fn restoreFile(ed: *Editor, path: []const u8, status: []const u8) !void {

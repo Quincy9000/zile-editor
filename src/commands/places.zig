@@ -29,6 +29,7 @@ pub const commands = [_]Command{
     .{ .name = "quickfix_previous", .doc = "Previous quickfix entry", .run = qfCmd(.previous), .once = true, .jump = true },
     .{ .name = "quickfix_list", .doc = "Quickfix list: errors, a run's or the project's", .run = qfCmd(.list), .once = true },
     .{ .name = "quickfix_clear", .doc = "Back to the project's errors", .run = qfCmd(.clear), .once = true },
+    .{ .name = "goto_file", .doc = "Open the file (or link) named here", .run = gotoFile, .once = true },
     .{ .name = "jump_older", .doc = "Back (jumplist)", .run = jumpCmd(.older), .once = true },
     .{ .name = "jump_newer", .doc = "Forward (jumplist)", .run = jumpCmd(.newer), .once = true },
     .{ .name = "jump_list", .doc = "Jumplist", .run = openPicker(.jumps), .once = true },
@@ -115,4 +116,8 @@ fn jumpCmd(comptime dir: enum { older, newer }) Handler {
             }
         }
     }.run;
+}
+
+fn gotoFile(c: Context) !void {
+    try Editor.goto_file.open(c.ed);
 }

@@ -118,7 +118,7 @@ pub fn drawCmdFloat(ed: *Editor, font: *const Font, theme: *const Theme, f: *Edi
     hits.hit(r.x, r.y, r.w, r.h, .{ .text = f });
     const debug = ed.cmd.purpose == .debug;
     var title_buf: [160]u8 = undefined;
-    const title: []const u8 = if (rewrite) Editor.claude_inline.title(ed, &title_buf) else if (claude) claude_panel.tellTitle(ed, &title_buf) else if (debug) "Debug command (this session)" else if (ed.cmd.prompt) |sp| sp.kind.title() else "Run command";
+    const title: []const u8 = if (rewrite) Editor.claude_inline.title(ed, &title_buf) else if (claude) claude_panel.tellTitle(ed, &title_buf) else if (debug) "Debug command (this session)" else if (ed.cmd.prompt) |sp| Editor.prompts.promptTitle(ed, sp.kind, &title_buf) else "Run command";
     _ = font.drawText(title, r.x + font.cell_w, r.y, theme.mode_picker);
     const hint = if (claude)
         (if (ed.mode == .normal) "Enter sends   Esc closes" else "Enter sends   S-Enter new line   Esc normal")

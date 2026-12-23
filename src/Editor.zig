@@ -78,6 +78,10 @@ pub const claude_inline = @import("editor/claude_inline.zig");
 pub const pads = @import("editor/pads.zig");
 pub const compare = @import("editor/compare.zig");
 pub const insert_keys = @import("editor/insert_keys.zig");
+pub const commit_marks = @import("editor/commit_marks.zig");
+pub const goto_file = @import("editor/goto_file.zig");
+pub const filtering = @import("editor/filtering.zig");
+pub const last_places = @import("editor/last_places.zig");
 pub const git_view = @import("editor/git_view.zig");
 pub const prompts = @import("editor/prompts.zig");
 pub const git_ops = @import("editor/git_ops.zig");
@@ -451,6 +455,8 @@ chat: ?*Chat = null,
 chat_panel: claude_chat.Panel = .{},
 /// A selection Claude is rewriting in place (`SPC a w`).
 inline_edit: claude_inline.State = .{},
+/// Lines going through a shell command (`!`).
+filter: filtering.State = .{},
 /// An edit Claude asks to make, showing in the code window.
 chat_proposal: ?claude_chat.Proposal = null,
 /// The scratch pads (`SPC t s`): their panel, and the pads there are.
@@ -460,6 +466,8 @@ pad_list: pads.List = .{},
 comparing: ?compare.Pair = null,
 /// What the git pickers list (the diff their rows are of).
 git_lists: git_view.State = .{},
+/// The changes marked to be committed without the rest.
+to_commit: commit_marks.State = .{},
 /// A bottom panel's text side gone into with Tab.
 side: groups.SideWindow = .{},
 /// The question the notification is up for (a hash of its id; 0: none).
@@ -620,6 +628,7 @@ pub fn deinit(ed: *Editor) void {
     ed.shells.deinit(ed.gpa);
     if (ed.claude_ask) |a| ed.gpa.free(a.path);
     ed.inline_edit.deinit(ed.gpa);
+    ed.filter.deinit();
     if (ed.chat_proposal) |p| {
         ed.gpa.free(p.ask);
         ed.gpa.free(p.path);
@@ -628,6 +637,7 @@ pub fn deinit(ed: *Editor) void {
     }
     ed.pad_list.deinit(ed.gpa);
     ed.git_lists.deinit(ed.gpa);
+    ed.to_commit.deinit(ed.gpa);
     if (ed.chat) |c| c.destroy();
     for (ed.buffers.items) |b| {
         b.deinit(ed.gpa);
@@ -765,6 +775,7 @@ pub fn tick(ed: *Editor) void {
     lsp_ops.tickLsp(ed);
     inlay.tickInlayHints(ed);
     git_ops.pollGitJob(ed);
+    filtering.poll(ed);
     quickfix_list.pollTerminals(ed);
     debugging.tickSearch(ed);
     debugging.tick(ed);
@@ -982,17 +993,29 @@ pub fn scrollToCursor(ed: *Editor) void {
 /// would leave the screen (vim's <C-e>/<C-y> and mouse wheel behavior).
 pub fn scrollLines(ed: *Editor, delta: isize) void {
     const v = &ed.view;
-    const top = row_model.stepRows(ed, row_model.topRow(ed), delta);
-    row_model.setTop(ed, top);
+    row_model.setTop(ed, row_model.stepRows(ed, row_model.topRow(ed), delta));
 
     const so = ed.effectiveScrolloff();
-    const cur = row_model.cursorRow(ed);
-    const at_start = row_model.prevRow(ed, top).eql(top);
-    const lo = if (at_start) top else row_model.stepRows(ed, top, @intCast(so));
-    const hi = row_model.stepRows(ed, top, @intCast(v.rows -| (so + 1)));
-    if (cur.before(lo)) {
+    while (true) {
+        const top = row_model.topRow(ed);
+        const cur = row_model.cursorRow(ed);
+        const at_start = row_model.prevRow(ed, top).eql(top);
+        // Rows the cursor can be on: sent to a row of its own line's error,
+        // it would stay where it is and the view would come back to it.
+        const lo = row_model.nearestTextRow(ed, if (at_start) top else row_model.stepRows(ed, top, @intCast(so)), .down);
+        const hi = row_model.nearestTextRow(ed, row_model.stepRows(ed, top, @intCast(v.rows -| (so + 1))), .up);
+        if (!cur.before(lo)) {
+            if (hi.before(cur) and !hi.before(lo)) row_model.setCursorRow(ed, hi);
+            return;
+        }
         row_model.setCursorRow(ed, lo);
-    } else if (hi.before(cur) and !hi.before(lo)) row_model.setCursorRow(ed, hi);
+        if (!cur.before(row_model.cursorRow(ed))) return;
+        // The line it left no longer shows its error: a top among those rows
+        // is the line after them, and `lo` is looked for again.
+        if (top.ghost == null and top.sub > 0 and top.sub >= row_model.subRows(ed, top.line)) {
+            row_model.setTop(ed, row_model.nextRow(ed, row_model.lastRowOf(ed, top.line)));
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1218,6 +1241,7 @@ pub fn switchTo(ed: *Editor, b: *Buffer) void {
 fn activate(ed: *Editor, b: *Buffer) void {
     ed.cursors.clearRetainingCapacity();
     project_ops.enterProject(ed, b.project);
+    last_places.rememberSelection(ed);
     if (ed.mode == .visual or ed.mode == .operator) ed.mode = .normal;
     ed.op = null;
     ed.buffer = b;
@@ -1285,6 +1309,7 @@ pub fn discardBuffer(ed: *Editor, b: *Buffer) !void {
 pub fn openPicker(ed: *Editor, kind: Picker.Kind, query: []const u8) !void {
     // From visual mode (`SPC` on a selection): a menu row acts on it.
     ed.picker_visual = if (ed.mode == .visual) .{ .line = ed.visual.line, .window = ed.window, .buffer = ed.buffer, .cursor = ed.view.cursor, .anchor = ed.view.anchor } else null;
+    last_places.rememberSelection(ed);
     picker_query.closePicker(ed);
     // The bottom panels are where a picker goes: it takes their place.
     claude_chat.hide(ed);
@@ -1302,6 +1327,9 @@ pub fn openPicker(ed: *Editor, kind: Picker.Kind, query: []const u8) !void {
     ed.picker.?.want_detail = on_line;
     // The theme picker starts on the theme in use (moving previews).
     if (kind == .themes) ed.picker.?.want_id = @intCast(ed.theme.index);
+    // The buffers start on the one you're in (`x` closes it); Enter with no
+    // row gone to is still the buffer before this one.
+    if (kind == .buffers and query.len == 0) ed.picker.?.want_id = sources.bufferRowId(ed, ed.buffer);
     ed.mode = if (@import("picker/sources.zig").startsNormal(ed, kind)) .picker_normal else .picker;
 }
 

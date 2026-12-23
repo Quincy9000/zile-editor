@@ -7,6 +7,8 @@ const Chat = @import("../ai/Chat.zig");
 tab_width: usize = 4,
 /// Insert spaces for <Tab> in insert mode.
 expand_tab: bool = true,
+/// Columns `gq` breaks text at.
+text_width: usize = 80,
 /// Lines kept visible above/below the cursor.
 scrolloff: usize = 0,
 // Toggles (SPC t ...):

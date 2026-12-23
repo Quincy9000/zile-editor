@@ -6,6 +6,7 @@ const motions = @import("../core/motions.zig");
 const operators = @import("../editing/operators.zig");
 const pairs = @import("../editing/pairs.zig");
 const textops = @import("../editing/textops.zig");
+const filtering = @import("../editor/filtering.zig");
 const row_model = @import("../editor/row_model.zig");
 const code_motion = @import("../editor/code_motion.zig");
 const block_visual = @import("../editor/block_visual.zig");
@@ -68,6 +69,12 @@ pub const commands = [_]Command{
     .{ .name = "exchange_line", .doc = "Whole line", .run = operatorLine(.exchange), .hidden = true },
     .{ .name = "multiply_line", .doc = "Whole line", .run = operatorLine(.multiply), .hidden = true },
     .{ .name = "align", .doc = "Align lines on a character", .run = operator(.@"align"), .repeat = true },
+    .{ .name = "reindent", .doc = "Indent by the brackets around", .run = operator(.reindent), .repeat = true },
+    .{ .name = "wrap_text", .doc = "Break lines to fit (textwidth)", .run = operator(.wrap), .repeat = true },
+    .{ .name = "filter_lines", .doc = "Through a shell command", .run = filterLines },
+    .{ .name = "reindent_line", .doc = "Whole line", .run = operatorLine(.reindent), .hidden = true },
+    .{ .name = "wrap_line", .doc = "Whole line", .run = operatorLine(.wrap), .hidden = true },
+    .{ .name = "filter_line", .doc = "Whole line", .run = operatorLine(.filter), .hidden = true },
     .{ .name = "align_char", .doc = "Align on", .run = alignChar, .takes_char = true, .hidden = true },
     .{ .name = "split_join", .doc = "Split / join arguments", .run = splitJoin, .repeat = true },
     .{ .name = "trim_trailing_whitespace", .doc = "Trim trailing whitespace", .run = trimTrailing, .once = true },
@@ -105,6 +112,13 @@ fn toggleComment(c: Context) !void {
     const new_len = t.lineLen(line);
     const moved = if (col < indent) col else if (new_len >= old_len) col + (new_len - old_len) else col -| (old_len - new_len);
     ed.setCursor(t.lineStart(line) + @min(moved, new_len));
+}
+
+/// `!`: from visual mode the selection stays while the command is asked for.
+fn filterLines(c: Context) !void {
+    const ed = c.ed;
+    if (ed.mode == .visual) return filtering.ask(ed, code_motion.visualRange(ed));
+    try operator(.filter)(c);
 }
 
 fn alignChar(c: Context) !void {

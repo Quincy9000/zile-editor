@@ -32,6 +32,7 @@ pub fn focusWindow(ed: *Editor, w: *Windows.Window) void {
     ed.window.buffer = ed.buffer;
     ed.buffer.saved = .{ .cursor = ed.view.cursor, .top = ed.view.top, .left = ed.view.left };
     if (w.buffer != ed.buffer) state_files.leaveBuffer(ed, ed.buffer);
+    Editor.last_places.rememberSelection(ed);
     loadWindow(ed, w);
 }
 

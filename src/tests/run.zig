@@ -358,9 +358,9 @@ test "run errors: a failing run fills the quickfix picker; j/k preview, Enter go
     try ed.feed("j"); // a normal j again
     try testing.expectEqual(4, ed.cursorLine());
     // ]q / [q without the picker.
-    try ed.feed("]q");
+    try ed.feed("gnq");
     try testing.expect(std.mem.endsWith(u8, ed.buffer.path.?, "src/Editor.zig"));
-    try ed.feed("[q");
+    try ed.feed("gNq");
     try testing.expect(std.mem.endsWith(u8, ed.buffer.path.?, "src/main.zig"));
     // SPC f q reopens at the current entry; i types to filter; q closes.
     try ed.feed("<cmd:quickfix_list>");
@@ -496,13 +496,13 @@ test "quickfix: without a run it is the project's live errors; a run's list take
     };
     ed.quickfix.live_override = &live;
     // ]q: by the cursor, this file first, then the others.
-    try ed.feed("]q");
+    try ed.feed("gnq");
     try testing.expectEqual(10, ed.cursorLine());
-    try ed.feed("]q");
+    try ed.feed("gnq");
     try testing.expectEqual(30, ed.cursorLine());
-    try ed.feed("[q");
+    try ed.feed("gNq");
     try testing.expectEqual(10, ed.cursorLine());
-    try ed.feed("]q]q");
+    try ed.feed("gnqgnq");
     try testing.expect(std.mem.endsWith(u8, ed.buffer.path.?, "src/main.zig"));
     try testing.expectEqual(4, ed.cursorLine());
     // The list is live: a fixed error is gone the next time.
@@ -515,10 +515,10 @@ test "quickfix: without a run it is the project's live errors; a run's list take
     // A list of your own stays, whatever the errors are, until x in the quickfix picker.
     try quickfix_list.newQuickfix(&ed, "mine");
     try quickfix_list.addQuickfix(&ed, "src/main.zig", 1, 0, "picked");
-    try ed.feed("]q");
+    try ed.feed("gnq");
     try testing.expectEqual(1, ed.cursorLine());
     try testing.expectEqual(1, ed.quickfix.list.items.len);
-    try ed.feed("<cmd:quickfix_list>x]q");
+    try ed.feed("<cmd:quickfix_list>xgnq");
     try testing.expect(std.mem.endsWith(u8, ed.buffer.path.?, "src/editing/pairs.zig"));
     try testing.expectEqual(10, ed.cursorLine());
 }

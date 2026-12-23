@@ -47,6 +47,7 @@ pub const Settings = struct {
     // `Editor.Options`, a field for each (checked below).
     tabwidth: ?usize = null,
     expandtab: ?bool = null,
+    textwidth: ?usize = null,
     scrolloff: ?usize = null,
     ghostlines: ?bool = null,
     relativenumbers: ?bool = null,

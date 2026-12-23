@@ -9,6 +9,7 @@ const Git = @import("../../git/Git.zig");
 const project_ops = @import("../../editor/project_ops.zig");
 const git_ops = @import("../../editor/git_ops.zig");
 const git_view = @import("../../editor/git_view.zig");
+const commit_marks = @import("../../editor/commit_marks.zig");
 
 const sources = @import("../sources.zig");
 const Action = sources.Action;
@@ -26,7 +27,7 @@ pub const GitActions = struct {
     pub const start_mode: StartMode = .normal;
 
     const actions = [_]struct { []const u8, []const u8 }{
-        .{ "Commit all changes...", "" },
+        .{ "Commit all changes (or the marked)...", "" },
         .{ "Push", "" },
         .{ "Pull", "" },
         .{ "Switch branch / new branch...", "" },
@@ -61,7 +62,7 @@ pub const GitActions = struct {
 
     pub fn preview(ed: *Editor, item: *const Item, out: *Preview) !void {
         const help = [_][]const u8{
-            "Saves your open files, asks for a message,\nthen stages everything and commits.",
+            "Saves your open files, asks for a message,\nthen stages everything and commits.\nWith changes marked (s in the lists), only those.",
             "Sends your commits to the remote (origin).\nThe first push sets up tracking automatically.",
             "Gets new commits from the remote.\nOnly fast-forwards, so it never makes a surprise merge.",
             "Lists your branches. Type a new name to create one.",
@@ -135,15 +136,12 @@ pub const GitChanges = struct {
         defer ed.gpa.free(out);
         var it = std.mem.splitScalar(u8, out, '\n');
         while (it.next()) |line| {
-            if (line.len < 4) continue;
-            var path = line[3..];
-            // Renames: "old -> new"
-            if (std.mem.indexOf(u8, path, " -> ")) |arrow| path = path[arrow + 4 ..];
-            const abs = try std.fs.path.join(ed.gpa, &.{ project_ops.gitRoot(ed).?, path });
+            const st = Git.StatusLine.parse(line) orelse continue;
+            const abs = try std.fs.path.join(ed.gpa, &.{ project_ops.gitRoot(ed).?, st.path });
             defer ed.gpa.free(abs);
             const rel = try ed.relativePath(abs);
             defer ed.gpa.free(rel);
-            try items.append(.{ .text = rel, .detail = Git.describeStatus(line[0..2]) });
+            try items.append(.{ .text = rel, .detail = Git.describeStatus(st.code), .id = @backingInt(commit_marks.ofFile(ed, st.path)) });
         }
         if (items.count() == 0) ed.setMessage(.info, "no changes", .{});
     }
@@ -174,6 +172,19 @@ pub const GitChanges = struct {
         try git_view.restoreFile(ed, it.text, it.detail);
     }
 
+    pub fn marked(id: u32) commit_marks.Marked {
+        return @fromBackingInt(@as(u2, @intCast(id)));
+    }
+
+    /// The whole file, to be committed without the rest.
+    fn mark(ed: *Editor, item: ?Item) anyerror!void {
+        const it = item orelse return;
+        const root = project_ops.gitRoot(ed) orelse return;
+        const rel = git_view.repoRel(ed, root, it.text) orelse return;
+        defer ed.gpa.free(rel);
+        try commit_marks.toggleFile(ed, rel);
+    }
+
     fn sideBySide(ed: *Editor, item: ?Item) anyerror!void {
         const it = item orelse return;
         if (std.mem.eql(u8, it.detail, "deleted")) return ed.setMessage(.info, "{s} was deleted: r puts it back", .{it.text});
@@ -190,7 +201,8 @@ pub const GitChanges = struct {
     }
 
     pub const item_actions = [_]Action{
-        .{ .label = "commit all...", .key = 'c', .any = true, .run = run(git_ops.gitCommitPrompt) },
+        .{ .label = "commit (all, or the marked)...", .key = 'c', .any = true, .run = run(git_ops.gitCommitPrompt) },
+        .{ .label = "mark for commit", .key = 's', .stay = true, .run = mark },
         .{ .label = "push", .key = 'p', .any = true, .run = run(git_ops.gitPush) },
         .{ .label = "pull", .key = 'P', .any = true, .run = run(git_ops.gitPull) },
         .{ .label = "restore the file from HEAD", .key = 'r', .run = restore },
@@ -214,7 +226,17 @@ pub const GitHunks = struct {
     pub const start_mode: StartMode = .normal;
 
     /// A row that is a whole new file, not one change of a file.
-    const new_file: u32 = std.math.maxInt(u32);
+    const new_file: u32 = marked_bit - 1;
+    /// In a row's `id`: it is marked to be committed.
+    const marked_bit: u32 = 1 << 31;
+
+    fn isNew(item: Item) bool {
+        return item.id & ~marked_bit == new_file;
+    }
+
+    pub fn marked(id: u32) commit_marks.Marked {
+        return if (id & marked_bit != 0) .all else .none;
+    }
 
     pub fn fill(ed: *Editor, items: *Items) !void {
         if (!git_ops.inRepo(ed)) return;
@@ -232,17 +254,18 @@ pub const GitHunks = struct {
                 if (c.added > 0 and c.removed > 0) w.writeAll(" ") catch {};
                 if (c.removed > 0) w.print("-{d}", .{c.removed}) catch {};
             }
-            try items.append(.{ .text = text, .detail = w.buffered(), .id = @intCast(i) });
+            try items.append(.{ .text = text, .detail = w.buffered(), .id = @as(u32, @intCast(i)) | if (commit_marks.ofChange(ed, c)) marked_bit else 0 });
         }
         // Files git doesn't have yet: a row each (they are all change).
         if (Git.status(ed.gpa, ed.io, root)) |out| {
             defer ed.gpa.free(out);
             var it = std.mem.splitScalar(u8, out, '\n');
             while (it.next()) |line| {
-                if (line.len < 4 or !std.mem.startsWith(u8, line, "??")) continue;
-                const rel = try shownPath(ed, root, line[3..]);
+                const st = Git.StatusLine.parse(line) orelse continue;
+                if (!std.mem.eql(u8, st.code, "??")) continue;
+                const rel = try shownPath(ed, root, st.path);
                 defer ed.gpa.free(rel);
-                try items.append(.{ .text = rel, .detail = "new file", .id = new_file });
+                try items.append(.{ .text = rel, .detail = "new file", .id = new_file | if (commit_marks.ofFile(ed, st.path) == .all) marked_bit else 0 });
             }
         }
         if (items.count() == 0) ed.setMessage(.info, "no changes (C-t: files, history, branches)", .{});
@@ -257,7 +280,7 @@ pub const GitHunks = struct {
 
     /// The file and line (0-based) a row is of.
     fn place(item: Item) struct { path: []const u8, line: usize } {
-        if (item.id == new_file) return .{ .path = item.text, .line = 0 };
+        if (isNew(item)) return .{ .path = item.text, .line = 0 };
         const loc = parseLocation(item.text) orelse return .{ .path = item.text, .line = 0 };
         return .{ .path = loc.path, .line = loc.line };
     }
@@ -269,32 +292,41 @@ pub const GitHunks = struct {
     }
 
     pub fn preview(ed: *Editor, item: *const Item, out: *Preview) !void {
-        if (item.id == new_file) return previewAt(ed, item.text, 0, out);
-        const c = git_view.changeText(ed, item.id) orelse return;
+        if (isNew(item.*)) return previewAt(ed, item.text, 0, out);
+        const c = git_view.changeText(ed, item.id & ~marked_bit) orelse return;
         try out.setDiff(ed.gpa, c.text);
         out.focus_line = c.focus;
     }
 
     fn restore(ed: *Editor, item: ?Item) anyerror!void {
         const it = item orelse return;
-        if (it.id == new_file) return ed.setMessage(.info, "{s} is new: HEAD has nothing to put back", .{it.text});
+        if (isNew(it)) return ed.setMessage(.info, "{s} is new: HEAD has nothing to put back", .{it.text});
         const at = place(it);
         if (std.mem.eql(u8, it.detail, "deleted")) return git_view.restoreFile(ed, at.path, "deleted");
-        try git_view.restoreChange(ed, at.path, at.line);
+        // Undone where it stands: the list stays, without that row.
+        _ = try git_view.undoChange(ed, at.path, at.line);
     }
 
     fn sideBySide(ed: *Editor, item: ?Item) anyerror!void {
         const it = item orelse return;
-        if (it.id == new_file) return ed.setMessage(.info, "{s} is new: there is nothing to put beside it", .{it.text});
+        if (isNew(it)) return ed.setMessage(.info, "{s} is new: there is nothing to put beside it", .{it.text});
         if (std.mem.eql(u8, it.detail, "deleted")) return ed.setMessage(.info, "the file was deleted: r puts it back", .{});
         const at = place(it);
         try git_view.sideBySide(ed, at.path, at.line);
     }
 
+    /// This change, to be committed without the rest.
+    fn mark(ed: *Editor, item: ?Item) anyerror!void {
+        const it = item orelse return;
+        if (isNew(it)) return GitChanges.mark(ed, it);
+        try commit_marks.toggleChange(ed, it.id & ~marked_bit);
+    }
+
     pub const item_actions = [_]Action{
-        .{ .label = "restore from HEAD", .key = 'r', .run = restore },
+        .{ .label = "mark for commit", .key = 's', .stay = true, .run = mark },
+        .{ .label = "undo this change", .key = 'r', .stay = true, .run = restore },
         .{ .label = "side by side with HEAD", .key = 'd', .run = sideBySide },
-        .{ .label = "commit all...", .key = 'c', .any = true, .run = GitChanges.run(git_ops.gitCommitPrompt) },
+        .{ .label = "commit (all, or the marked)...", .key = 'c', .any = true, .run = GitChanges.run(git_ops.gitCommitPrompt) },
         .{ .label = "push", .key = 'p', .any = true, .run = GitChanges.run(git_ops.gitPush) },
         .{ .label = "pull", .key = 'P', .any = true, .run = GitChanges.run(git_ops.gitPull) },
         .{ .label = "this line's commit", .key = 'l', .any = true, .run = command("git_line_commit") },
@@ -364,7 +396,7 @@ pub const GitLog = struct {
 
     pub const item_actions = [_]Action{
         .{ .label = "copy the hash", .key = 'y', .stay = true, .keep_rows = true, .run = copyHash },
-        .{ .label = "commit all...", .key = 'c', .any = true, .run = GitChanges.run(git_ops.gitCommitPrompt) },
+        .{ .label = "commit (all, or the marked)...", .key = 'c', .any = true, .run = GitChanges.run(git_ops.gitCommitPrompt) },
         .{ .label = "push", .key = 'p', .any = true, .run = GitChanges.run(git_ops.gitPush) },
         .{ .label = "pull", .key = 'P', .any = true, .run = GitChanges.run(git_ops.gitPull) },
     };

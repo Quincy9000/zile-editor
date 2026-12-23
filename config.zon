@@ -16,6 +16,7 @@
     // Editing
     .tabwidth = 4,
     .expandtab = true,
+    .textwidth = 80, // columns gq breaks text at
     .autopairs = true,
     .autosave = true,
     .formatonsave = true,

@@ -7,6 +7,7 @@ const Editor = @import("../../Editor.zig");
 const Items = @import("../Items.zig");
 const Item = Items.Item;
 const lsp_actions = @import("../../editor/lsp_actions.zig");
+const Diagnostic = @import("../../lsp/Lsp.zig").Diagnostic;
 
 const sources = @import("../sources.zig");
 const Location = sources.Location;
@@ -66,25 +67,32 @@ pub const Diagnostics = struct {
     pub const prefix: ?u8 = '!';
     pub const start_mode: StartMode = .normal;
 
+    /// Errors first, then warnings, notes and hints, each in the order its
+    /// source gave them (a row's id is its severity: the view colours it).
     pub fn fill(ed: *Editor, items: *Items) !void {
-        var detail: [std.fs.max_path_bytes + 32]u8 = undefined;
+        const Row = struct { path: []const u8, d: *const Diagnostic };
+        var rows: std.ArrayList(Row) = .empty;
+        defer rows.deinit(ed.gpa);
         for (ed.lsps.items) |l| {
             for (l.diagnostics.keys(), l.diagnostics.values()) |path, list| {
-                for (list) |d| {
-                    const where = std.fmt.bufPrint(&detail, "{s}:{d}:{d}", .{ path, d.line + 1, d.col + 1 }) catch continue;
-                    const first_line = std.mem.sliceTo(d.message, '\n');
-                    try items.append(.{ .text = first_line, .detail = where, .id = @backingInt(d.severity) });
-                }
+                for (list) |*d| try rows.append(ed.gpa, .{ .path = path, .d = d });
             }
         }
         // And what zile's own compile check of a Zig file found (the errors
         // the language server doesn't see): they show in the file too.
         for (ed.check_results.items) |r| {
             const path = r.buffer.path orelse continue;
-            for (r.diags) |d| {
-                const where = std.fmt.bufPrint(&detail, "{s}:{d}:{d}", .{ path, d.line + 1, d.col + 1 }) catch continue;
-                try items.append(.{ .text = std.mem.sliceTo(d.message, '\n'), .detail = where, .id = @backingInt(d.severity) });
+            for (r.diags) |*d| try rows.append(ed.gpa, .{ .path = path, .d = d });
+        }
+        std.mem.sort(Row, rows.items, {}, struct {
+            fn less(_: void, x: Row, y: Row) bool {
+                return @backingInt(x.d.severity) < @backingInt(y.d.severity);
             }
+        }.less);
+        var detail: [std.fs.max_path_bytes + 32]u8 = undefined;
+        for (rows.items) |r| {
+            const where = std.fmt.bufPrint(&detail, "{s}:{d}:{d}", .{ r.path, r.d.line + 1, r.d.col + 1 }) catch continue;
+            try items.append(.{ .text = std.mem.sliceTo(r.d.message, '\n'), .detail = where, .id = @backingInt(r.d.severity) });
         }
     }
 

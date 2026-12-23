@@ -81,6 +81,38 @@ fn serviceModels(a: Allocator, cli: []const Named) ![]const Named {
     return out;
 }
 
+/// Claude models newer than an installed CLI may know of: its `opus` and
+/// `sonnet` are the newest it was built with, so until it is updated these
+/// are listed after its own, sent by their full names (which the CLI
+/// passes on as they are).
+const newer_claude_models = [_]Named{
+    .{ .name = "claude-opus-5-6", .title = "Opus 5.6", .description = "claude-opus-5-6: newer than this claude CLI's Opus" },
+    .{ .name = "claude-sonnet-5-6", .title = "Sonnet 5.6", .description = "claude-sonnet-5-6: newer than this claude CLI's Sonnet" },
+};
+
+/// The CLI's models and after them the newer ones it doesn't list (by
+/// name, or by title in a row of its own: "Opus 5.6"), with the effort
+/// levels it gives its models.
+fn claudeModels(a: Allocator, cli: []const Named) ![]const Named {
+    const levels = for (cli) |m| {
+        if (m.efforts.len > 0) break m.efforts;
+    } else &.{};
+    var out: std.ArrayList(Named) = .empty;
+    try out.appendSlice(a, cli);
+    for (newer_claude_models) |n| {
+        const listed = for (cli) |m| {
+            if (std.mem.eql(u8, m.name, n.name) or
+                std.mem.indexOf(u8, m.title, n.title) != null or
+                std.mem.indexOf(u8, m.description, n.title) != null) break true;
+        } else false;
+        if (listed) continue;
+        var row = n;
+        row.efforts = levels;
+        try out.append(a, row);
+    }
+    return out.items;
+}
+
 /// Credentials of Claude's that must not go along: the CLI would send them
 /// to the service it is pointed at.
 const claude_credentials = [_][]const u8{ "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS" };
@@ -758,7 +790,7 @@ fn controlResponse(c: *Chat, v: std.json.Value) !void {
                 .efforts = levels.items,
             });
         }
-        c.models = if (c.backend == .claude) list.items else try serviceModels(a, list.items);
+        c.models = if (c.backend == .claude) try claudeModels(a, list.items) else try serviceModels(a, list.items);
     };
     c.version += 1;
 }
@@ -1606,6 +1638,24 @@ test "chat: Claude Code's own terminal, for DeepSeek: pointed at it by the shell
     try std.testing.expect(std.mem.startsWith(u8, cmd, "unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN"));
     try std.testing.expect(std.mem.indexOf(u8, cmd, " ANTHROPIC_BASE_URL='https://api.deepseek.com/anthropic'") != null);
     try std.testing.expect(std.mem.endsWith(u8, cmd, " ANTHROPIC_AUTH_TOKEN=\"${DEEPSEEK_API_KEY:-${DEEPSEEK_API:-}}\"; exec claude"));
+}
+
+test "chat: Claude models newer than the CLI's are listed after its own, until it lists them" {
+    const c = try create(std.testing.allocator, std.testing.io, ".", noWake);
+    defer c.destroy();
+    try c.event(
+        \\{"type":"control_response","response":{"subtype":"success","request_id":"zile-init","response":{"commands":[],"models":[{"value":"default","displayName":"Default","description":"Fable 5.2","supportedEffortLevels":["low","high"]},{"value":"opus","displayName":"Opus","description":"Opus 5.5 for complex work"}]}}}
+    );
+    try std.testing.expectEqual(4, c.models.len);
+    try std.testing.expectEqualStrings("opus", c.models[1].name);
+    try std.testing.expectEqualStrings("claude-opus-5-6", c.models[2].name);
+    try std.testing.expectEqualStrings("Sonnet 5.6", c.models[3].title);
+    try std.testing.expectEqualStrings("high", c.models[2].efforts[1]);
+    // A CLI that knows them: its own rows only.
+    try c.event(
+        \\{"type":"control_response","response":{"subtype":"success","request_id":"zile-init","response":{"commands":[],"models":[{"value":"opus","displayName":"Opus","description":"Opus 5.6 for complex work"},{"value":"sonnet","displayName":"Sonnet","description":"Sonnet 5.6 for everyday work"}]}}}
+    );
+    try std.testing.expectEqual(2, c.models.len);
 }
 
 test "chat: DeepSeek's models are listed, not Claude's renamed ones" {

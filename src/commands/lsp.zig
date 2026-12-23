@@ -31,6 +31,7 @@ pub const commands = [_]Command{
     .{ .name = "rename_symbol", .doc = "Rename symbol", .run = renameSymbol },
     .{ .name = "goto_symbol", .doc = "Go to symbol", .run = gotoSymbol },
     .{ .name = "list_diagnostics", .doc = "List errors", .run = openPicker(.diagnostics) },
+    .{ .name = "restart_language_server", .doc = "Restart the language server (of this file)", .run = restartServer, .once = true },
     .{ .name = "completion_next", .doc = "Next completion", .run = completionKey(.next, null), .hidden = true },
     .{ .name = "completion_previous", .doc = "Previous completion", .run = completionKey(.previous, null), .hidden = true },
     .{ .name = "completion_down", .doc = "Next completion or down", .run = completionKey(.next, motion(down, .linewise, .keep)), .hidden = true },
@@ -42,6 +43,10 @@ pub const commands = [_]Command{
 
 fn gotoSymbol(c: Context) !void {
     try lsp_ops.showSymbols(c.ed);
+}
+
+fn restartServer(c: Context) !void {
+    lsp_ops.restartServers(c.ed);
 }
 
 fn renameSymbol(c: Context) !void {

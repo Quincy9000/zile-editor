@@ -48,11 +48,17 @@ pub const commands = [_]Command{
     .{ .name = "join_lines", .doc = "Join lines", .run = joinLines, .repeat = true },
     .{ .name = "number_increment", .doc = "Add to the number at or after the cursor", .run = numberStep(1), .repeat = true },
     .{ .name = "number_decrement", .doc = "Subtract from the number at or after the cursor", .run = numberStep(-1), .repeat = true },
+    .{ .name = "number_sequence_up", .doc = "Count up: +1, +2, +3... down the selected lines", .run = numberSequence(1) },
+    .{ .name = "number_sequence_down", .doc = "Count down: -1, -2, -3... down the selected lines", .run = numberSequence(-1) },
     .{ .name = "toggle_case_char", .doc = "Toggle case of character", .run = toggleCaseChar, .repeat = true },
     .{ .name = "undo", .doc = "Undo", .run = undo, .once = true },
     .{ .name = "redo", .doc = "Redo", .run = redo, .once = true },
     .{ .name = "append_semicolon", .doc = "Add ; at the end of the line", .run = appendSemicolon },
     .{ .name = "select_last_change", .doc = "Select the last change or yank", .run = selectLastChange, .once = true },
+    .{ .name = "reselect", .doc = "Select the last selection again", .run = reselect, .once = true },
+    .{ .name = "insert_again_here", .doc = "Insert where insert mode was last left", .run = insertAgain, .repeat = true, .once = true },
+    .{ .name = "change_older", .doc = "To the last change, then the ones before it", .run = goToChange(true), .once = true },
+    .{ .name = "change_newer", .doc = "Back to the newer changes", .run = goToChange(false), .once = true },
     .{ .name = "repeat_change", .doc = "Repeat last change", .run = repeatChange, .once = true },
     .{ .name = "record_macro", .doc = "Record macro (Q again to stop; QQ quits without saving)", .run = recordMacro, .takes_char = true, .once = true },
     .{ .name = "play_macro", .doc = "Play macro (@@ for the last one)", .run = playMacro, .takes_char = true, .once = true },
@@ -299,42 +305,90 @@ fn toggleCaseChar(c: Context) !void {
 }
 
 /// `<C-a>` / `<C-x>`: the decimal number under the cursor, else the first one
-/// after it on the line, changed by the count. A `-` right before it is its
-/// sign; leading zeros keep the width. The cursor ends on the last digit.
+/// after it on the line, changed by the count. The cursor ends on the last
+/// digit. In visual mode the first number on each selected line.
 fn numberStep(comptime sign: i8) Handler {
     return &struct {
         fn run(c: Context) anyerror!void {
             const ed = c.ed;
+            if (ed.mode == .visual) return numbersIn(ed, c.count, sign, false);
             const t = ed.text();
             const line = ed.cursorLine();
             const ls = t.lineStart(line);
-            const le = t.lineEnd(line);
             var p = ed.view.cursor;
             while (p > ls and std.ascii.isDigit(t.byteAt(p - 1))) p -= 1;
-            while (p < le and !std.ascii.isDigit(t.byteAt(p))) p += 1;
-            if (p >= le) return fail(ed);
-            var e = p;
-            while (e < le and std.ascii.isDigit(t.byteAt(e))) e += 1;
-            const negative = p > ls and t.byteAt(p - 1) == '-';
-            const start = if (negative) p - 1 else p;
-            const digits = t.slice(p, e);
-            const mag = std.fmt.parseInt(i64, digits, 10) catch return fail(ed);
-            var value: i64 = if (negative) -mag else mag;
-            const step = std.math.mul(i64, @intCast(c.count), sign) catch return fail(ed);
-            value = std.math.add(i64, value, step) catch return fail(ed);
-            var buf: [32]u8 = undefined;
-            const abs = std.fmt.bufPrint(&buf, "{d}", .{@abs(value)}) catch return fail(ed);
-            var out: std.ArrayList(u8) = .empty;
-            defer out.deinit(ed.gpa);
-            if (value < 0) try out.append(ed.gpa, '-');
-            if (digits.len > 1 and digits[0] == '0')
-                for (0..digits.len -| abs.len) |_| try out.append(ed.gpa, '0');
-            try out.appendSlice(ed.gpa, abs);
-            try ed.deleteRange(start, e);
-            try ed.insertAt(start, out.items);
-            ed.setCursor(start + out.items.len - 1);
+            const step = std.math.mul(i64, std.math.cast(i64, c.count) orelse return fail(ed), sign) catch return fail(ed);
+            ed.setCursor(try addToNumber(ed, ls, p, t.lineEnd(line), step) orelse return fail(ed));
         }
     }.run;
+}
+
+/// `g<C-a>` / `g<C-x>` on a selection: a sequence, the first line's number
+/// changed by the count, the next one's by twice that, and so on.
+fn numberSequence(comptime sign: i8) Handler {
+    return &struct {
+        fn run(c: Context) anyerror!void {
+            if (c.ed.mode == .visual) try numbersIn(c.ed, c.count, sign, true);
+        }
+    }.run;
+}
+
+/// The first number of each selected line (in the selected part of it).
+fn numbersIn(ed: *Editor, count: usize, sign: i8, sequence: bool) !void {
+    const t = ed.text();
+    const block: ?block_visual.Block = if (block_visual.active(ed)) block_visual.bounds(ed) else null;
+    const r = code_motion.visualRange(ed);
+    const first = t.lineOf(r.start);
+    const last = operators.lastLine(t, r);
+    code_motion.exitVisual(ed);
+    const step = std.math.mul(i64, std.math.cast(i64, count) orelse return, sign) catch return;
+    var total: i64 = 0;
+    var found = false;
+    var line = first;
+    var end = r.end;
+    while (line <= last) : (line += 1) {
+        const span: operators.Range = if (block) |b|
+            block_visual.span(ed, b, line) orelse continue
+        else
+            .{ .start = @max(t.lineStart(line), r.start), .end = @min(t.lineEnd(line), end) };
+        const next = if (sequence) std.math.add(i64, total, step) catch return else step;
+        const len = t.len();
+        _ = try addToNumber(ed, span.start, span.start, span.end, next) orelse continue;
+        // (Only a line with a number counts for the sequence.)
+        total = next;
+        found = true;
+        end = end + t.len() - len;
+    }
+    ed.setCursor(r.start);
+    if (!found) ed.setMessage(.info, "no numbers selected", .{});
+}
+
+/// Adds `step` to the first decimal number that begins in `[from, end)`. A
+/// `-` right before it (not before `start`) is its sign; leading zeros keep
+/// the width. Returns where its last digit is now, null when there is none.
+fn addToNumber(ed: *Editor, start: usize, from: usize, end: usize, step: i64) !?usize {
+    const t = ed.text();
+    var p = from;
+    while (p < end and !std.ascii.isDigit(t.byteAt(p))) p += 1;
+    if (p >= end) return null;
+    var e = p;
+    while (e < end and std.ascii.isDigit(t.byteAt(e))) e += 1;
+    const negative = p > start and t.byteAt(p - 1) == '-';
+    const at = if (negative) p - 1 else p;
+    const digits = t.slice(p, e);
+    const mag = std.fmt.parseInt(i64, digits, 10) catch return null;
+    const value = std.math.add(i64, if (negative) -mag else mag, step) catch return null;
+    var buf: [32]u8 = undefined;
+    const abs = std.fmt.bufPrint(&buf, "{d}", .{@abs(value)}) catch return null;
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(ed.gpa);
+    if (value < 0) try out.append(ed.gpa, '-');
+    if (digits.len > 1 and digits[0] == '0')
+        for (0..digits.len -| abs.len) |_| try out.append(ed.gpa, '0');
+    try out.appendSlice(ed.gpa, abs);
+    try ed.deleteRange(at, e);
+    try ed.insertAt(at, out.items);
+    return at + out.items.len - 1;
 }
 
 pub fn undo(c: Context) !void {
@@ -393,6 +447,22 @@ fn appendSemicolon(c: Context) !void {
     const body = std.mem.trimEnd(u8, t.slice(ls, t.lineEnd(line)), " \t");
     if (std.mem.endsWith(u8, body, ";")) return;
     try ed.insertAt(ls + body.len, ";");
+}
+
+fn reselect(c: Context) !void {
+    Editor.last_places.reselect(c.ed);
+}
+
+fn insertAgain(c: Context) !void {
+    Editor.last_places.insertAgain(c.ed);
+}
+
+fn goToChange(comptime older: bool) Handler {
+    return &struct {
+        fn run(c: Context) anyerror!void {
+            Editor.last_places.goToChange(c.ed, older, c.count);
+        }
+    }.run;
 }
 
 fn selectLastChange(c: Context) !void {

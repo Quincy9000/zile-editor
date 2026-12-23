@@ -1,9 +1,11 @@
 //! Insert mode's own keys, as Vim has them: Ctrl-w / Ctrl-u delete back
 //! (each an undo step of its own), Ctrl-a types the last insert again,
 //! Ctrl-v takes the next key as it is (or `u` and hex digits: a codepoint),
-//! Ctrl-k takes two keys for a digraph, Ctrl-y / Ctrl-e copy the character
+//! Ctrl-k takes two keys for a digraph, Ctrl-r a register's name (its text
+//! goes in), Ctrl-y / Ctrl-e copy the character
 //! above / below, Ctrl-t / Ctrl-d shift the line (`0` Ctrl-d: all of its
-//! indentation).
+//! indentation). `R` types over the text; a count (`3i`, `5o`) types what
+//! was typed that many times.
 
 const std = @import("std");
 const Editor = @import("../Editor.zig");
@@ -14,15 +16,49 @@ const digraphs = @import("../input/digraphs.zig");
 const indenting = @import("indenting.zig");
 const completion_ops = @import("completion_ops.zig");
 const after_typing = @import("after_typing.zig");
+const Registers = @import("../editing/Registers.zig");
 const KeyEvent = keys.KeyEvent;
 
 /// A key that waits for more: Ctrl-v (the next key as it is; `u`: hex
-/// digits of a codepoint), Ctrl-k (the two keys of a digraph).
+/// digits of a codepoint), Ctrl-k (the two keys of a digraph), Ctrl-r (a
+/// register's name).
 pub const Pending = union(enum) {
     none,
     literal,
     hex: struct { value: u21 = 0, digits: u8 = 0 },
     digraph: ?u21,
+    register,
+};
+
+/// `3i` `5o`...: what the insert types goes in again when it ends.
+pub const Repeat = struct {
+    /// How many times in all (1: just what was typed).
+    times: usize = 1,
+    /// `o` / `O`: each on a line of its own.
+    lines: bool = false,
+    /// What was typed: from here to there. (Moving away, or an edit
+    /// elsewhere, leaves the cursor somewhere else, and then it is typed
+    /// once, as in Vim.)
+    from: usize = 0,
+    to: usize = 0,
+};
+
+/// `R`: the text typed over, for <BS> to put back.
+pub const Overtype = struct {
+    on: bool = false,
+    /// What each character typed took the place of (the empty string: it
+    /// was typed past the end of the line), in one string and its pieces.
+    text: std.ArrayList(u8) = .empty,
+    lens: std.ArrayList(u8) = .empty,
+    /// The text and the cursor after the last character typed over: <BS>
+    /// after anything else only moves.
+    version: u64 = 0,
+    at: usize = 0,
+
+    fn forget(o: *Overtype) void {
+        o.text.clearRetainingCapacity();
+        o.lens.clearRetainingCapacity();
+    }
 };
 
 /// The most hex digits `Ctrl-v u` takes.
@@ -37,7 +73,11 @@ pub fn modeChange(ed: *Editor, to: Editor.Mode) void {
     if (to == .insert and ed.mode != .insert) {
         ed.insert.typed.clearRetainingCapacity();
         ed.insert.zero = null;
+        ed.insert.repeat = .{};
+        ed.insert.over.on = false;
+        ed.insert.over.forget();
     } else if (ed.mode == .insert and to != .insert) {
+        ed.buffer.places.insert = ed.view.cursor;
         ed.insert.pending = .none;
         if (ed.insert.typed.items.len == 0) return;
         ed.insert.last.clearRetainingCapacity();
@@ -64,6 +104,103 @@ pub fn again(ed: *Editor) !void {
     const text = try ed.gpa.dupe(u8, ed.insert.last.items);
     defer ed.gpa.free(text);
     try ed.insertText(text);
+}
+
+// ---------------------------------------------------------------------------
+// A count, and typing over
+
+/// The insert that has just begun is to be typed `times` times.
+pub fn repeatInsert(ed: *Editor, times: usize, lines: bool) void {
+    const c = ed.view.cursor;
+    ed.insert.repeat = .{ .times = times, .lines = lines, .from = c, .to = c };
+}
+
+/// After a key that changed the text while typing: what was typed ends at
+/// the cursor.
+pub fn typedTo(ed: *Editor) void {
+    const r = &ed.insert.repeat;
+    if (r.times == 1) return;
+    r.to = ed.view.cursor;
+    r.from = @min(r.from, r.to);
+}
+
+/// Insert mode is ending: what a count asked for, typed the other times.
+pub fn finishRepeat(ed: *Editor) !void {
+    const r = ed.insert.repeat;
+    ed.insert.repeat = .{};
+    if (r.times <= 1 or r.to != ed.view.cursor or r.from > r.to) return;
+    if (ed.cursors.items.len > 0 or ed.multi.replaying) return;
+    const t = ed.text();
+    const text = try ed.gpa.dupe(u8, t.slice(r.from, r.to));
+    defer ed.gpa.free(text);
+    if (ed.insert.over.on) {
+        for (1..r.times) |_| {
+            var it = std.unicode.Utf8View.initUnchecked(text).iterator();
+            while (it.nextCodepoint()) |cp| try overtype(ed, cp);
+        }
+        return;
+    }
+    if (text.len == 0 and !r.lines) return;
+    var all: std.ArrayList(u8) = .empty;
+    defer all.deinit(ed.gpa);
+    const start = t.lineStart(t.lineOf(r.from));
+    for (1..r.times) |_| {
+        if (r.lines) {
+            // The new line's indentation, as `o` gave it.
+            try all.append(ed.gpa, '\n');
+            try all.appendSlice(ed.gpa, t.slice(start, r.from));
+        }
+        try all.appendSlice(ed.gpa, text);
+    }
+    // (Not typed: Ctrl-a gives it once.)
+    try ed.insertAt(ed.view.cursor, all.items);
+    ed.view.cursor += all.items.len;
+}
+
+/// `R`: insert mode, each character typed taking the place of the one it is
+/// on; past the end of the line they are added.
+pub fn beginOvertype(ed: *Editor) void {
+    ed.setMode(.insert);
+    ed.insert.over.on = true;
+}
+
+pub fn overtype(ed: *Editor, cp: u21) !void {
+    const o = &ed.insert.over;
+    const t = ed.text();
+    const c = ed.view.cursor;
+    const end = @min(motions.nextChar(t, c), t.lineEnd(t.lineOf(c)));
+    if (o.version != ed.buffer.edit_version or o.at != c) o.forget();
+    try o.text.appendSlice(ed.gpa, t.slice(c, end));
+    try o.lens.append(ed.gpa, @intCast(end - c));
+    try ed.deleteRange(c, end);
+    try ed.insertCodepoint(cp);
+    o.version = ed.buffer.edit_version;
+    o.at = ed.view.cursor;
+}
+
+/// <BS> while typing over: the character that was there is back; before
+/// where the typing began it only moves.
+pub fn untypeOver(ed: *Editor) !void {
+    const o = &ed.insert.over;
+    const t = ed.text();
+    const c = ed.view.cursor;
+    if (c == 0) return;
+    const from = motions.prevChar(t, c);
+    // (With several cursors what was typed over isn't kept for each.)
+    const known = o.version == ed.buffer.edit_version and o.at == c and ed.cursors.items.len == 0;
+    const n = (if (known) o.lens.pop() else null) orelse {
+        ed.view.cursor = from;
+        ed.view.want_col = null;
+        return;
+    };
+    const start = o.text.items.len - n;
+    untyped(ed, c - from);
+    try ed.deleteRange(from, c);
+    try ed.insertAt(from, o.text.items[start..]);
+    o.text.shrinkRetainingCapacity(start);
+    ed.view.cursor = from;
+    o.version = ed.buffer.edit_version;
+    o.at = from;
 }
 
 // ---------------------------------------------------------------------------
@@ -308,15 +445,32 @@ pub fn pendingKey(ed: *Editor, ev: KeyEvent) !bool {
             try put(ed, digraphs.find(first.?, cp) orelse cp);
             return true;
         },
+        .register => {
+            ed.insert.pending = .none;
+            const cp = ev.text() orelse return true;
+            if (!Registers.isValidName(cp)) return true;
+            try insertRegister(ed, @intCast(cp));
+            return true;
+        },
     }
 }
 
-/// What the status line shows while Ctrl-v or Ctrl-k waits (`^V`, `^Vu00e`,
-/// `^Ka`); empty otherwise.
+/// Ctrl-r and a register's name: its text, as it is.
+fn insertRegister(ed: *Editor, name: u8) !void {
+    const v = ed.registers.get(name) orelse
+        return ed.setMessage(.info, "register {c} is empty", .{name});
+    const text = try ed.gpa.dupe(u8, v.text);
+    defer ed.gpa.free(text);
+    try ed.insertText(text);
+}
+
+/// What the status line shows while Ctrl-v, Ctrl-k or Ctrl-r waits (`^V`,
+/// `^Vu00e`, `^Ka`, `^R`); empty otherwise.
 pub fn indicator(ed: *const Editor, buf: []u8) []const u8 {
     return switch (ed.insert.pending) {
         .none => "",
         .literal => "^V",
+        .register => "^R",
         .hex => |h| blk: {
             var w: std.Io.Writer = .fixed(buf);
             w.writeAll("^Vu") catch {};

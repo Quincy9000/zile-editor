@@ -136,7 +136,7 @@ test "ghost lines: /, n, N, f and snipe reach into them" {
     try ed.feed("N");
     try testing.expect(ed.ghost != null);
     try ed.feed("<Esc>gg");
-    try ed.feed("th"); // the only 'h' on screen is in the ghost line: jumps
+    try ed.feed("the"); // the only "he" on screen is in the ghost line: jumps
     try testing.expectEqual(.normal, ed.mode);
     try testing.expectEqual(11, ed.ghost.?.col);
     try ed.feed("<Esc>gg/zzz<Esc>"); // Esc returns to where we were

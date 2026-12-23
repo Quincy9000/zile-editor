@@ -15,6 +15,10 @@ pub const Change = struct {
     /// from its `@@` line).
     new_start: u32 = 0,
     new_len: u32 = 0,
+    /// The same of the file as it was. An edit elsewhere in the file
+    /// doesn't move these.
+    old_start: u32 = 0,
+    old_len: u32 = 0,
     /// The hunk in the diff: from its `@@` line to its last line.
     start: usize,
     end: usize,
@@ -63,15 +67,13 @@ pub fn changes(gpa: Allocator, text: []const u8, out: *std.ArrayList(Change)) !v
             var e = plus + 1;
             while (e < line.len and std.ascii.isDigit(line[e])) e += 1;
             new_line = std.fmt.parseInt(u32, line[plus + 1 .. e], 10) catch continue;
-            // (No count: one line.)
-            var len: u32 = 1;
-            if (e < line.len and line[e] == ',') {
-                var e2 = e + 1;
-                while (e2 < line.len and std.ascii.isDigit(line[e2])) e2 += 1;
-                len = std.fmt.parseInt(u32, line[e + 1 .. e2], 10) catch 1;
-            }
+            const len = countAt(line, e);
+            const old_at: usize = @min(4, line.len);
+            var o = old_at;
+            while (o < line.len and std.ascii.isDigit(line[o])) o += 1;
+            const old_start = std.fmt.parseInt(u32, line[old_at..o], 10) catch continue;
             seen_change = false;
-            try out.append(gpa, .{ .path = p, .line = @max(new_line, 1), .new_start = new_line, .new_len = len, .start = at, .end = eol, .deleted_file = deleted });
+            try out.append(gpa, .{ .path = p, .line = @max(new_line, 1), .new_start = new_line, .new_len = len, .old_start = old_start, .old_len = countAt(line, o), .start = at, .end = eol, .deleted_file = deleted });
             open = out.items.len - 1;
         } else if (open) |i| {
             const c = &out.items[i];
@@ -92,6 +94,85 @@ pub fn changes(gpa: Allocator, text: []const u8, out: *std.ArrayList(Change)) !v
             c.end = eol;
         }
     }
+}
+
+/// The `,count` at `at` of an `@@` line (none: one line).
+fn countAt(line: []const u8, at: usize) u32 {
+    if (at >= line.len or line[at] != ',') return 1;
+    var e = at + 1;
+    while (e < line.len and std.ascii.isDigit(line[e])) e += 1;
+    return std.fmt.parseInt(u32, line[at + 1 .. e], 10) catch 1;
+}
+
+/// A hunk's lines, without its `@@` line.
+pub fn body(text: []const u8, c: Change) []const u8 {
+    const hunk = text[c.start..c.end];
+    return hunk[if (std.mem.indexOfScalar(u8, hunk, '\n')) |nl| nl + 1 else hunk.len..];
+}
+
+/// The diff of only the `chosen` of `list` (the changes of `text`, made
+/// with no lines around them): what is left out no longer moves the lines
+/// after it. A change of a file's mode is left out.
+pub fn pick(gpa: Allocator, text: []const u8, list: []const Change, chosen: []const bool, out: *std.ArrayList(u8)) !void {
+    var header: []const u8 = "";
+    var written = false;
+    var left_out: i64 = 0; // lines the changes left out so far would have added
+    for (list, chosen, 0..) |c, yes, i| {
+        const from = if (i == 0) 0 else list[i - 1].end;
+        const between = text[from..c.start];
+        const start: ?usize = if (std.mem.lastIndexOf(u8, between, "\ndiff --git ")) |at| at + 1 else if (std.mem.startsWith(u8, between, "diff --git ")) 0 else null;
+        if (start) |s| {
+            header = between[s..];
+            written = false;
+            left_out = 0;
+        }
+        if (!yes) {
+            left_out += @as(i64, c.new_len) - c.old_len;
+            continue;
+        }
+        if (!written) {
+            var it = std.mem.splitScalar(u8, std.mem.trimEnd(u8, header, "\n"), '\n');
+            while (it.next()) |line| {
+                if (std.mem.startsWith(u8, line, "old mode ") or std.mem.startsWith(u8, line, "new mode ")) continue;
+                try out.print(gpa, "{s}\n", .{line});
+            }
+            written = true;
+        }
+        try out.print(gpa, "@@ -{d},{d} +{d},{d} @@\n{s}\n", .{ c.old_start, c.old_len, @max(@as(i64, c.new_start) - left_out, 0), c.new_len, body(text, c) });
+    }
+}
+
+test "a diff of only some of its changes: the lines after one left out move back" {
+    const gpa = std.testing.allocator;
+    const text =
+        \\diff --git a/a b/a
+        \\old mode 100644
+        \\new mode 100755
+        \\index 1..2
+        \\--- a/a
+        \\+++ b/a
+        \\@@ -1,0 +2,2 @@ f
+        \\+x
+        \\+y
+        \\@@ -5 +7 @@
+        \\-b
+        \\+c
+        \\diff --git a/b b/b
+        \\index 3..4 100644
+        \\--- a/b
+        \\+++ b/b
+        \\@@ -12345 +12344,0 @@
+        \\-z
+        \\
+    ;
+    var list: std.ArrayList(Change) = .empty;
+    defer list.deinit(gpa);
+    try changes(gpa, text, &list);
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(gpa);
+    try pick(gpa, text, list.items, &.{ false, true, false }, &out);
+    try std.testing.expectEqualStrings("diff --git a/a b/a\nindex 1..2\n--- a/a\n+++ b/a\n@@ -5,1 +5,1 @@\n-b\n+c\n", out.items);
+    try std.testing.expectEqual(12345, list.items[2].old_start);
 }
 
 test "a diff's changes: the file, the first changed line, how much" {

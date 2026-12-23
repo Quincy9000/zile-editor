@@ -28,7 +28,8 @@ const Pair = struct {
 };
 
 pub const pairs = [_]Pair{
-    // (`/`, `?` and the snipe set it where they finish: `row_search`.)
+    // (`/`, `?` and the snipe set it where they finish: `finishSearch`,
+    // `finishSearchRow`.)
     .{ .kind = .search, .next = "search_next", .prev = "search_previous", .starts = &.{ "search_word_forward", "search_word_backward" } },
     .{ .kind = .find, .next = "repeat_find", .prev = "repeat_find_reverse", .starts = &.{ "find_char", "find_char_backward", "till_char_backward" } },
     .{ .kind = .errors, .next = "next_diagnostic", .prev = "previous_diagnostic" },

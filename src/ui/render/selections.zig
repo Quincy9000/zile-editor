@@ -59,7 +59,7 @@ pub fn drawCursorAt(ed: *Editor, font: *const Font, theme: *const Theme, l: Layo
     const y = @as(f32, @floatFromInt(row)) * font.cell_h + scrollPx(ed, font);
     // The terminal's own cursor goes on the focused one (a no-op in a window).
     if (color.a == 255) gfx.cursor(x, y, switch (ed.mode) {
-        .insert => .bar,
+        .insert => if (ed.insert.over.on) .underline else .bar,
         .operator => .underline,
         else => .block,
     });
@@ -70,7 +70,8 @@ pub fn drawCursorAt(ed: *Editor, font: *const Font, theme: *const Theme, l: Layo
     // the letter in the cursor's own color.
     if (gfx.grid != null and color.a == 255) return;
     switch (ed.mode) {
-        .insert => rect(x, y, 2, font.cell_h, color),
+        // (`R`, typing over: a line under what is next.)
+        .insert => if (ed.insert.over.on) rect(x, y + font.cell_h - 3, font.cell_w, 3, color) else rect(x, y, 2, font.cell_h, color),
         // Half block: an operator is waiting for its motion.
         .operator => rect(x, y + font.cell_h / 2, font.cell_w, font.cell_h / 2, color),
         .normal, .picker, .picker_normal, .visual, .search => {

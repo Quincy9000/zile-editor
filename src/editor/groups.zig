@@ -183,7 +183,7 @@ pub const Visual = struct {
 
 /// Insert mode's own state.
 pub const Insert = struct {
-    /// Ctrl-v or Ctrl-k waiting for its keys (`insert_keys.zig`).
+    /// Ctrl-v, Ctrl-k or Ctrl-r waiting for its keys (`insert_keys.zig`).
     pending: insert_keys.Pending = .none,
     /// What this insert has typed so far, and what the one before it typed
     /// (Ctrl-a types that again).
@@ -192,8 +192,14 @@ pub const Insert = struct {
     /// Where the cursor was left by a `0` that was the last thing typed (`0`
     /// Ctrl-d takes that 0 and all of the indentation).
     zero: ?usize = null,
+    /// A count typed before it (`3i`).
+    repeat: insert_keys.Repeat = .{},
+    /// `R`: typing over the text.
+    over: insert_keys.Overtype = .{},
 
     pub fn deinit(i: *Insert, gpa: std.mem.Allocator) void {
+        i.over.text.deinit(gpa);
+        i.over.lens.deinit(gpa);
         i.typed.deinit(gpa);
         i.last.deinit(gpa);
     }

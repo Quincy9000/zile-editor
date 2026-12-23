@@ -32,6 +32,8 @@ pub const commands = [_]Command{
     .{ .name = "word_forward", .doc = "Next word", .run = wordMotion(.forward, false), .ghost = true },
     .{ .name = "word_backward", .doc = "Previous word", .run = wordMotion(.backward, false), .ghost = true },
     .{ .name = "word_end", .doc = "End of word", .run = wordMotion(.end, false), .ghost = true },
+    .{ .name = "word_end_backward", .doc = "End of the word before", .run = wordEndBackward(false) },
+    .{ .name = "big_word_end_backward", .doc = "End of the WORD before", .run = wordEndBackward(true) },
     .{ .name = "name_forward", .doc = "Next name (over punctuation)", .run = nameHop(true) },
     .{ .name = "name_backward", .doc = "Previous name (over punctuation)", .run = nameHop(false) },
     .{ .name = "big_word_forward", .doc = "Next WORD", .run = wordMotion(.forward, true), .ghost = true },
@@ -66,7 +68,7 @@ pub const commands = [_]Command{
     .{ .name = "indent_scope_bottom", .doc = "Bottom of indent scope", .run = motion(indentEdge(true), .linewise, .reset), .jump = true },
 };
 
-/// `[i` / `]i`: the line above / below the cursor's indent scope (its
+/// `ghi` / `gli`: the line above / below the cursor's indent scope (its
 /// border); pressed again it goes on to the next scope out.
 fn indentEdge(comptime bottom: bool) Target {
     return struct {
@@ -227,6 +229,16 @@ fn wordMotion(comptime which: enum { forward, backward, end }, comptime big: boo
             try finishMotion(ed, from, to, kind, .reset);
         }
     }.run;
+}
+
+fn wordEndBackward(comptime big: bool) Handler {
+    return motion(struct {
+        fn target(ed: *Editor, from: usize, c: Context) ?usize {
+            var to = from;
+            for (0..c.count) |_| to = motions.wordEndBackward(ed.text(), to, big);
+            return to;
+        }
+    }.target, .inclusive, .reset);
 }
 
 // Word motions over screen rows (text and ghost lines), one line at a time.

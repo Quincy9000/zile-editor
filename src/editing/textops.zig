@@ -392,6 +392,8 @@ pub fn splitJoin(ed: *Editor) !void {
 /// changed.
 pub fn trimTrailing(ed: *Editor) !usize {
     const t = ed.text();
+    ed.buffer.places.quiet = true;
+    defer ed.buffer.places.quiet = false;
     var changed: usize = 0;
     var line = t.lineCount();
     while (line > 0) {

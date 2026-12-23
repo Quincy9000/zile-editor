@@ -830,3 +830,30 @@ test "markdown: sections are the outline, ]f goes between headings, sticky headi
     var buf: [3]usize = undefined;
     try testing.expectEqualSlices(usize, &.{ 0, 4 }, contextLines(&s, &t, 6, &buf));
 }
+
+pub const NodeType = struct { name: []const u8, start: usize };
+
+/// The smallest node at `pos` (the tree as it was last brought up to date).
+pub fn nodeTypeAt(s: *const Syntax, pos: usize) ?NodeType {
+    const n = smallestAt(s, pos) orelse return null;
+    return .{ .name = typeOf(n), .start = startOf(n) };
+}
+
+fn smallestAt(s: *const Syntax, pos: usize) ?c.TSNode {
+    const tree = s.tree orelse return null;
+    const p: u32 = @intCast(pos);
+    const n = c.ts_node_descendant_for_byte_range(c.ts_tree_root_node(tree), p, p + 1);
+    return if (c.ts_node_is_null(n)) null else n;
+}
+
+/// `pos` is in markup inside code (JSX) that began before `line_start`,
+/// not in code inside that markup.
+pub fn inMarkup(s: *const Syntax, pos: usize, line_start: usize) bool {
+    var n = smallestAt(s, pos) orelse return false;
+    while (!c.ts_node_is_null(n)) : (n = c.ts_node_parent(n)) {
+        const name = typeOf(n);
+        if (std.mem.endsWith(u8, name, "block")) return false;
+        if (std.mem.startsWith(u8, name, "jsx_") and startOf(n) < line_start) return true;
+    }
+    return false;
+}

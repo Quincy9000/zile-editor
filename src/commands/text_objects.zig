@@ -84,7 +84,7 @@ const Which = enum { here, next, previous };
 
 /// Per spec: `inner_X`, `around_X`; with `seek`, `inner_next_X`,
 /// `around_next_X`, `inner_previous_X`, `around_previous_X`; and the motions
-/// `goto_start_X` / `goto_end_X` (`g[` / `g]`: to the object's edges).
+/// `goto_start_X` / `goto_end_X` (`gh` / `gl`: to the object's edges).
 pub const commands = blk: {
     @setEvalBranchQuota(100_000);
     var n: usize = 0;
@@ -232,7 +232,7 @@ fn wholeLines(t: *const Text, r: textobjects.Range) textobjects.Range {
     return operators.linesRange(t, first, last);
 }
 
-/// `g[` / `g]` + an object's key: a motion to its first / last character.
+/// `gh` / `gl` + an object's key: a motion to its first / last character.
 fn objectEdge(comptime kind: ObjectKind, comptime end: bool) Handler {
     return &struct {
         fn run(c: Context) anyerror!void {

@@ -88,12 +88,20 @@ test "SPC g: a row for each change with its diff; r restores one; C-t goes on to
     try testing.expect(p.preview.diff);
     try testing.expect(std.mem.indexOf(u8, p.preview.text.items, "-two\n+TWO") != null);
     try testing.expect(std.mem.indexOf(u8, p.preview.text.items, " one\n") != null);
-    // r: HEAD's line is back (in the buffer, undoable).
+    // r: the change is undone at once (HEAD's line back, the file saved),
+    // and the list stays, without its row.
     try ed.feed("r");
-    try testing.expectEqual(null, ed.picker);
+    support.settlePicker(&ed);
+    try testing.expectEqual(.git_hunks, ed.picker.?.kind);
+    try testing.expectEqual(2, ed.picker.?.rowCount());
     try expectText(&ed, "one\ntwo\nthree\nfour\nfive\nsix\nseven");
-    try ed.feed("u");
+    const saved = try std.Io.Dir.cwd().readFileAlloc(testing.io, a, testing.allocator, .limited(1024));
+    defer testing.allocator.free(saved);
+    try testing.expectEqualStrings("one\ntwo\nthree\nfour\nfive\nsix\nseven\n", saved);
+    // In the file, u brings the lines back.
+    try ed.feed("<Esc>u");
     try expectText(&ed, "one\nTWO\nthree\nfour\nfive\nsix\nseven");
+    try ed.feed("<cmd:save_file>");
 
     // Enter on the second change goes there.
     try ed.feed("gg<cmd:git_changes>");
@@ -223,4 +231,151 @@ test "side by side with HEAD: two windows that show the same rows; the left foll
     try testing.expectEqual(null, ed.comparing);
     try testing.expectEqual(1, ed.window_list.items.len);
     try testing.expect(std.mem.endsWith(u8, ed.buffer.path.?, "a.txt"));
+}
+
+fn gitOut(repo: Repo, args: []const []const u8) ![]u8 {
+    var argv: std.ArrayList([]const u8) = .empty;
+    defer argv.deinit(testing.allocator);
+    try argv.appendSlice(testing.allocator, &.{ "git", "-C", repo.dir });
+    try argv.appendSlice(testing.allocator, args);
+    const out = try std.process.run(testing.allocator, testing.io, .{ .argv = argv.items });
+    testing.allocator.free(out.stderr);
+    return out.stdout;
+}
+
+fn expectGit(repo: Repo, args: []const []const u8, want: []const u8) !void {
+    const out = try gitOut(repo, args);
+    defer testing.allocator.free(out);
+    try testing.expectEqualStrings(want, out);
+}
+
+fn waitForGit(ed: *Editor) !void {
+    for (0..2000) |_| {
+        ed.tick();
+        if (ed.git_job == null) return;
+        try Io.sleep(testing.io, .fromMilliseconds(5), .awake);
+    }
+    return error.TimedOut;
+}
+
+fn openChanges(ed: *Editor) !void {
+    try ed.feed("<cmd:git_changes>");
+    support.settlePicker(ed);
+}
+
+fn press(ed: *Editor, keys: []const u8) !void {
+    try ed.feed(keys);
+    support.settlePicker(ed);
+}
+
+fn rowMarked(ed: *Editor, row: usize) @import("../editor/commit_marks.zig").Marked {
+    const p = ed.picker.?;
+    return @import("../picker/sources.zig").itemMarked(p.kind, p.itemAt(row).?.id);
+}
+
+test "SPC g: s marks changes and files, c commits only those; the rest stays as it was" {
+    const repo = try Repo.init("marks");
+    defer repo.deinit();
+    // a.txt: lines put in at the top, one changed, one gone, one added at
+    // the end; b.txt changed; two new files, one with a space.
+    try repo.write("a.txt", "zero\nhalf\none\nTWO\nthree\nfive\nsix\n");
+    try repo.write("b.txt", "BEE\n");
+    try repo.write("c.txt", "sea\n");
+    try repo.write("d d.txt", "dee\n");
+    // Something in the index already, which isn't marked.
+    try repo.git(&.{ "add", "b.txt" });
+    const a = try repo.path("a.txt");
+    defer testing.allocator.free(a);
+    var ed = try testEditor("");
+    defer ed.deinit();
+    try ed.openFile(a);
+
+    try openChanges(&ed);
+    try testing.expectEqual(7, ed.picker.?.rowCount());
+    try press(&ed, "js"); // TWO
+    try testing.expectEqual(1, ed.picker.?.selected);
+    try testing.expectEqual(.all, rowMarked(&ed, 1));
+    try testing.expectEqual(.none, rowMarked(&ed, 0));
+    try press(&ed, "jjs"); // six, at the end
+    try press(&ed, "jjjs"); // d d.txt
+    try testing.expectEqual(.all, rowMarked(&ed, 6));
+    try press(&ed, "sss"); // off, on, off
+    try testing.expectEqual(.none, rowMarked(&ed, 6));
+    try press(&ed, "s");
+    // The list of files says it too: some of a.txt, all of d d.txt.
+    try press(&ed, "<C-t>");
+    try testing.expectEqual(.git_changes, ed.picker.?.kind);
+    for (0..ed.picker.?.rowCount()) |i| {
+        const text = ed.picker.?.itemAt(i).?.text;
+        const want: @TypeOf(rowMarked(&ed, i)) = if (std.mem.endsWith(u8, text, "a.txt")) .part else if (std.mem.endsWith(u8, text, "d d.txt")) .all else .none;
+        try testing.expectEqual(want, rowMarked(&ed, i));
+    }
+    try ed.feed("c");
+    try testing.expectEqual(.git_commit, ed.cmd.prompt.?.kind);
+    var buf: [160]u8 = undefined;
+    try testing.expectEqualStrings("Commit message (commits only the 3 marked)", Editor.prompts.promptTitle(&ed, .git_commit, &buf));
+    try ed.feed("some of it<Esc><CR>");
+    try waitForGit(&ed);
+    try testing.expectEqual(.info, ed.message.kind);
+    try expectGit(repo, &.{ "log", "-1", "--format=%s" }, "some of it\n");
+    try expectGit(repo, &.{ "show", "HEAD:a.txt" }, "one\nTWO\nthree\nfour\nfive\nsix\n");
+    try expectGit(repo, &.{ "show", "--name-only", "--format=", "HEAD" }, "a.txt\nd d.txt\n");
+    // On disk nothing moved; b.txt is still in the index, the rest isn't.
+    try expectGit(repo, &.{ "status", "--porcelain" }, " M a.txt\nM  b.txt\n?? c.txt\n");
+    try testing.expect(!@import("../editor/commit_marks.zig").any(&ed));
+
+    // A marked file, one of its changes taken off again: the other two.
+    try openChanges(&ed);
+    try press(&ed, "<C-t>s"); // a.txt
+    try testing.expectEqual(.all, rowMarked(&ed, 0));
+    try press(&ed, "<Esc>");
+    try openChanges(&ed);
+    try testing.expectEqual(.all, rowMarked(&ed, 0));
+    try press(&ed, "s");
+    try testing.expectEqual(.none, rowMarked(&ed, 0));
+    try testing.expectEqual(.all, rowMarked(&ed, 1));
+    // The marked one changes on disk before the commit: refused, said, and
+    // nothing (not everything) is committed.
+    try repo.write("a.txt", "zero\nhalf\none\nTWO\nthree\nFOUR\nfive\nsix\n");
+    try press(&ed, "c");
+    try testing.expectEqual(null, ed.cmd.window);
+    try testing.expect(std.mem.indexOf(u8, ed.message.text(), "changed since") != null);
+    try expectGit(repo, &.{ "log", "-1", "--format=%s" }, "some of it\n");
+
+    // A deleted file, whole; then nothing marked is everything.
+    try repo.git(&.{ "rm", "-q", "--cached", "b.txt" });
+    try repo.git(&.{ "reset", "-q" });
+    const b = try repo.path("b.txt");
+    defer testing.allocator.free(b);
+    try Io.Dir.cwd().deleteFile(testing.io, b);
+    try openChanges(&ed);
+    try press(&ed, "<C-t>js");
+    try ed.feed("cb goes<Esc><CR>");
+    try waitForGit(&ed);
+    try expectGit(repo, &.{ "show", "--name-status", "--format=", "HEAD" }, "D\tb.txt\n");
+    try ed.feed("<cmd:git_commit>the rest<Esc><CR>");
+    try waitForGit(&ed);
+    try expectGit(repo, &.{ "status", "--porcelain" }, "");
+    // Nothing of ours is left in git's folder.
+    const left = try repo.path(".git/zile-commit-index");
+    defer testing.allocator.free(left);
+    try testing.expectError(error.FileNotFound, Io.Dir.cwd().access(testing.io, left, .{}));
+}
+
+test "SPC g: a marked file in a repository without a commit" {
+    const repo = try Repo.init("marks0");
+    defer repo.deinit();
+    try repo.git(&.{ "update-ref", "-d", "HEAD" });
+    try repo.git(&.{ "rm", "-q", "-r", "--cached", "." });
+    const a = try repo.path("a.txt");
+    defer testing.allocator.free(a);
+    var ed = try testEditor("");
+    defer ed.deinit();
+    try ed.openFile(a);
+    try openChanges(&ed);
+    try press(&ed, "s");
+    try ed.feed("cstart<Esc><CR>");
+    try waitForGit(&ed);
+    try expectGit(repo, &.{ "show", "--name-only", "--format=%s", "HEAD" }, "start\n\na.txt\n");
+    try expectGit(repo, &.{ "status", "--porcelain" }, "?? b.txt\n");
 }

@@ -31,10 +31,11 @@ fn midCombo(ed: *const Editor) bool {
     return ed.pending_len > 0 or ed.mode == .operator;
 }
 
-/// The hints are up: a combo is half typed, or a surround (`ys`, `ds`,
-/// `cs`, visual `gs`/`S`) waits for its pair character.
+/// The hints are up: a combo is half typed, a surround (`ys`, `ds`, `cs`,
+/// visual `gs`/`S`) waits for its pair character, or insert mode's Ctrl-r
+/// for a register's name.
 pub fn shown(ed: *const Editor) bool {
-    return midCombo(ed) or surroundStage(ed) != null;
+    return midCombo(ed) or surroundStage(ed) != null or registerStage(ed);
 }
 
 const SurroundStage = enum { wrap, find };
@@ -48,6 +49,35 @@ fn surroundStage(ed: *const Editor) ?SurroundStage {
     if (std.mem.eql(u8, name, "surround_delete") or std.mem.eql(u8, name, "surround_change_from")) return .find;
     if (std.mem.eql(u8, name, "surround_add") or std.mem.eql(u8, name, "surround_change_to") or std.mem.eql(u8, name, "surround_visual")) return .wrap;
     return null;
+}
+
+fn registerStage(ed: *const Editor) bool {
+    return ed.mode == .insert and ed.insert.pending == .register;
+}
+
+/// The registers that hold something, and how each begins.
+fn registerRows(ed: *const Editor, out: []Row) []Row {
+    var n: usize = 0;
+    for ("\"0123456789-abcdefghijklmnopqrstuvwxyz+") |name| {
+        if (n == out.len) break;
+        const label = if (name == '+')
+            (if (ed.registers.clipboard != null) "the system clipboard" else "")
+        else
+            firstWords(ed.registers.peek(name));
+        if (label.len == 0) continue;
+        out[n] = .{ .label = label, .group = false, .ev = keys.KeyEvent.char(name) };
+        out[n].keys_buf[0] = name;
+        out[n].keys_len = 1;
+        n += 1;
+    }
+    return out[0..n];
+}
+
+/// The start of the first line of `text` that has any (a slice of it).
+fn firstWords(text: []const u8) []const u8 {
+    const t = std.mem.trim(u8, text, " \t\r\n");
+    if (t.len == 0) return if (text.len > 0) "(blank)" else "";
+    return std.mem.sliceTo(t, '\n');
 }
 
 const Hint = struct { []const u8, []const u8 };
@@ -83,6 +113,7 @@ fn hintRows(hints: []const Hint, out: []Row) []Row {
 /// The rows for the keys typed so far, sorted, keys with the same meaning
 /// on one row.
 pub fn rows(ed: *const Editor, out: []Row) []Row {
+    if (registerStage(ed)) return registerRows(ed, out);
     if (surroundStage(ed)) |stage| return hintRows(switch (stage) {
         .wrap => &wrap_hints,
         .find => &find_hints,

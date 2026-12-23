@@ -187,16 +187,16 @@ const group_table = [_]struct { []const u8, []const u8 }{
     .{ "q", "cursors" },
     .{ "g", "goto / more" },
     .{ "z", "fold / view" },
-    .{ "[", "previous" },
-    .{ "]", "next" },
     .{ "i", "inner" },
     .{ "a", "around" },
     .{ "in", "inner next" },
     .{ "an", "around next" },
     .{ "iN", "inner previous" },
     .{ "aN", "around previous" },
-    .{ "g[", "to the start of" },
-    .{ "g]", "to the end of" },
+    .{ "gn", "next" },
+    .{ "gN", "previous" },
+    .{ "gh", "to the start of" },
+    .{ "gl", "to the end of" },
 };
 
 // Mode sets, so a key that works the same in several modes is listed once.
@@ -233,6 +233,8 @@ const binding_table = [_]struct { []const Mode, []const u8, []const u8 }{
     .{ NVO, "W", "big_word_forward" },
     .{ NVO, "B", "big_word_backward" },
     .{ NVO, "E", "big_word_end" },
+    .{ NVO, "ge", "word_end_backward" },
+    .{ NVO, "gE", "big_word_end_backward" },
     .{ NVO, "0", "line_start" },
     .{ NVO, "<Home>", "line_start" },
     .{ NVO, "^", "first_non_blank" },
@@ -390,8 +392,10 @@ const binding_table = [_]struct { []const Mode, []const u8, []const u8 }{
     .{ N, "r", "replace_char" },
     .{ NV, "J", "join_lines" },
     .{ N, "~", "toggle_case_char" },
-    .{ N, "<C-a>", "number_increment" },
-    .{ N, "<C-x>", "number_decrement" },
+    .{ NV, "<C-a>", "number_increment" },
+    .{ NV, "<C-x>", "number_decrement" },
+    .{ V, "g<C-a>", "number_sequence_up" },
+    .{ V, "g<C-x>", "number_sequence_down" },
     .{ N, "u", "undo" },
     .{ N, "<C-r>", "redo" },
     .{ N, "U", "redo" },
@@ -404,6 +408,7 @@ const binding_table = [_]struct { []const Mode, []const u8, []const u8 }{
     .{ N, "A", "insert_line_end" },
     .{ N, "o", "open_below" },
     .{ N, "O", "open_above" },
+    .{ N, "R", "type_over" },
 
     // Visual mode
     .{ NV, "v", "visual_mode" },
@@ -430,8 +435,6 @@ const binding_table = [_]struct { []const Mode, []const u8, []const u8 }{
     .{ N, "<C-o>", "jump_older" },
     .{ N, "<C-i>", "jump_newer" },
     .{ N, "<Tab>", "jump_newer" },
-    .{ N, "]q", "quickfix_next" },
-    .{ N, "[q", "quickfix_previous" },
     // Resize mode: the menu stays open; h/j/k/l move a border that way.
     .{ N, "gd", "goto_definition" },
     .{ N, "K", "hover" },
@@ -457,23 +460,35 @@ const binding_table = [_]struct { []const Mode, []const u8, []const u8 }{
     .{ O, "r", "replace_line" },
     .{ O, "x", "exchange_line" },
     .{ O, "m", "multiply_line" },
+    // `=` indents, `gq` breaks lines to fit, `!` asks for a shell command.
+    .{ NV, "=", "reindent" },
+    .{ O, "=", "reindent_line" },
+    .{ NV, "gq", "wrap_text" },
+    .{ O, "q", "wrap_line" },
+    .{ NV, "!", "filter_lines" },
+    .{ O, "!", "filter_line" },
+    .{ NV, "gf", "goto_file" },
     .{ N, "gS", "split_join" },
     .{ N, "gV", "select_last_change" },
-    // mini.bracketed: ] forward, [ backward.
-    .{ N, "]b", "next_buffer" },
-    .{ N, "[b", "previous_buffer" },
-    .{ N, "]d", "next_diagnostic" },
-    .{ N, "[d", "previous_diagnostic" },
-    .{ N, "]h", "git_next_hunk" },
-    .{ N, "[h", "git_previous_hunk" },
-    .{ N, "]c", "next_comment" },
-    .{ N, "[c", "previous_comment" },
-    .{ N, "]x", "next_conflict" },
-    .{ N, "[x", "previous_conflict" },
-    .{ N, "]j", "jump_newer" },
-    .{ N, "[j", "jump_older" },
-    .{ NVO, "]i", "indent_scope_bottom" },
-    .{ NVO, "[i", "indent_scope_top" },
+    // Back to where you were working (`editor/last_places.zig`).
+    .{ NV, "gv", "reselect" },
+    .{ N, "gi", "insert_again_here" },
+    .{ N, "g;", "change_older" },
+    .{ N, "g,", "change_newer" },
+    // `gn` + a letter: the next of its kind, `gN` the previous (`n` / `N`
+    // go on from there). `[` and `]` begin no keys: they are hard to reach.
+    .{ N, "gnb", "next_buffer" },
+    .{ N, "gNb", "previous_buffer" },
+    .{ N, "gnd", "next_diagnostic" },
+    .{ N, "gNd", "previous_diagnostic" },
+    .{ N, "gnh", "git_next_hunk" },
+    .{ N, "gNh", "git_previous_hunk" },
+    .{ N, "gnc", "next_comment" },
+    .{ N, "gNc", "previous_comment" },
+    .{ N, "gnx", "next_conflict" },
+    .{ N, "gNx", "previous_conflict" },
+    .{ N, "gnq", "quickfix_next" },
+    .{ N, "gNq", "quickfix_previous" },
     .{ N, "m", "set_mark" },
     .{ NVO, "'", "goto_mark_line" },
     .{ NVO, "`", "goto_mark" },
@@ -525,6 +540,7 @@ const binding_table = [_]struct { []const Mode, []const u8, []const u8 }{
     .{ I, "<C-a>", "insert_again" },
     .{ I, "<C-v>", "insert_literal" },
     .{ I, "<C-k>", "insert_digraph" },
+    .{ I, "<C-r>", "insert_register" },
     .{ I, "<C-j>", "completion_accept_or_newline" },
     .{ I, "<C-m>", "completion_accept_or_newline" },
     .{ I, "<C-t>", "insert_indent" },
@@ -604,7 +620,7 @@ const binding_table = [_]struct { []const Mode, []const u8, []const u8 }{
 
 /// `iw`/`aw`, `i(`/`ib`/`a)`, ... for every text object, in visual and
 /// operator-pending mode; `in(` / `an(` the next one and `iN(` / `aN(` the
-/// previous one (mini.ai); `g[(` / `g](` move to its edges.
+/// previous one (mini.ai); `ghb` / `glb` move to its edges.
 const text_object_table = blk: {
     const specs = @import("../commands/text_objects.zig").text_object_specs;
     var n: usize = 0;
@@ -617,8 +633,10 @@ const text_object_table = blk: {
             const key = if (k == '<') "<lt>" else &[_]u8{k};
             out[i] = .{ VO, "i" ++ key, "inner_" ++ spec.name };
             out[i + 1] = .{ VO, "a" ++ key, "around_" ++ spec.name };
-            out[i + 2] = .{ NVO, "g[" ++ key, "goto_start_" ++ spec.name };
-            out[i + 3] = .{ NVO, "g]" ++ key, "goto_end_" ++ spec.name };
+            // (The indent scope: its top and bottom border lines.)
+            const scope = k == 'i';
+            out[i + 2] = .{ NVO, "gh" ++ key, if (scope) "indent_scope_top" else "goto_start_" ++ spec.name };
+            out[i + 3] = .{ NVO, "gl" ++ key, if (scope) "indent_scope_bottom" else "goto_end_" ++ spec.name };
             i += 4;
             if (!spec.seek) continue;
             out[i] = .{ VO, "in" ++ key, "inner_next_" ++ spec.name };

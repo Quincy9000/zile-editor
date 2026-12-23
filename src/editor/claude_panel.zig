@@ -39,7 +39,9 @@ pub fn tickClaude(ed: *Editor) void {
         _ = disk_watch.takeChanged();
         checkDiskChanges(ed);
         git_ops.checkHeads(ed);
+        lsp_ops.watchProjects(ed);
     } else if (disk_watch.takeChanged()) checkDiskChanges(ed);
+    lsp_ops.outsideChanges(ed);
     const c = ed.claude orelse return;
     c.tick(ed);
     if (c.term) |t| if (!t.isRunning()) {
@@ -59,7 +61,7 @@ pub fn tickClaude(ed: *Editor) void {
 pub fn checkDiskChanges(ed: *Editor) void {
     for (ed.buffers.items) |b| {
         const path = b.path orelse continue;
-        disk_watch.watch(path, ed.wake_fn);
+        disk_watch.watch(ed.io, path, ed.wake_fn);
         const known = b.disk_mtime orelse continue;
         if (b.modified) continue;
         const st = Io.Dir.cwd().statFile(ed.io, path, .{}) catch continue;

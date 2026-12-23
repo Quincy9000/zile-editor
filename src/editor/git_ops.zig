@@ -14,6 +14,7 @@ const notifications = @import("notifications.zig");
 const project_ops = @import("project_ops.zig");
 const row_model = @import("row_model.zig");
 const prompts = @import("prompts.zig");
+const commit_marks = @import("commit_marks.zig");
 const Editor = @import("../Editor.zig");
 const lsp_ops = @import("lsp_ops.zig");
 
@@ -56,6 +57,7 @@ pub fn pollGitJob(ed: *Editor) void {
     if (!job.done.load(.acquire)) return;
     ed.git_job = null;
     defer job.destroy();
+    if (job.kind == .commit) commit_marks.finished(ed, job.ok);
     if (!job.ok) {
         const hint: []const u8 = if (job.kind == .push and std.mem.indexOf(u8, job.message, "origin") != null)
             "  (set one with SPC g g > Set remote URL)"
@@ -92,6 +94,7 @@ pub fn reloadBuffer(ed: *Editor, b: *Buffer) !void {
     const path = b.path orelse return error.NoPath;
     var fresh = try Buffer.load(ed.gpa, ed.io, path);
     fresh.line_listener = b.line_listener;
+    fresh.places = b.places;
     const cursor = if (b == ed.buffer) ed.view.cursor else b.saved.cursor;
     lsp_ops.lspCloseBuffer(ed, b);
     const saved = b.saved;
@@ -121,6 +124,7 @@ pub fn reloadBuffer(ed: *Editor, b: *Buffer) !void {
 /// Commit: asks for a message (saving open files first).
 pub fn gitCommitPrompt(ed: *Editor) void {
     if (!inRepo(ed)) return;
+    if (!commit_marks.ready(ed)) return;
     prompts.startSearch(ed, true, .git_commit);
 }
 
@@ -128,6 +132,7 @@ pub fn finishGitCommit(ed: *Editor) !void {
     const message = try takePromptText(ed) orelse return;
     defer ed.gpa.free(message);
     if (std.mem.trim(u8, message, " ").len == 0) return ed.setMessage(.info, "commit cancelled: empty message", .{});
+    if (commit_marks.any(ed)) return commit_marks.commit(ed, message);
     // Commit what you see: save modified files first.
     for (ed.buffers.items) |b| if (b.modified and b.path != null) {
         _ = b.save(ed.gpa, ed.io) catch |err|

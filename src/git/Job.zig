@@ -58,33 +58,29 @@ fn run(job: *Job) void {
         job.wake();
     }
     job.ok = true;
-    var last: []const u8 = "";
-    var keep: ?std.process.RunResult = null;
-    defer if (keep) |r| {
-        job.gpa.free(r.stdout);
-        job.gpa.free(r.stderr);
-    };
     for (job.steps) |argv| {
-        if (keep) |r| {
-            job.gpa.free(r.stdout);
-            job.gpa.free(r.stderr);
-            keep = null;
-        }
         const r = std.process.run(job.gpa, job.io, .{ .argv = argv, .cwd = .{ .path = job.root } }) catch |err| {
             job.ok = false;
+            job.gpa.free(job.message);
             job.message = std.fmt.allocPrint(job.gpa, "{s}", .{@errorName(err)}) catch &.{};
             return;
         };
-        keep = r;
+        defer job.gpa.free(r.stdout);
+        defer job.gpa.free(r.stderr);
+        const failed = !r.term.success();
         // git writes progress and errors to stderr; prefer its last line.
-        last = lastLine(r.stderr);
+        // (A step that says nothing leaves what the one before it said.)
+        var last = lastLine(r.stderr);
         if (last.len == 0) last = lastLine(r.stdout);
-        if (!r.term.success()) {
+        if (last.len > 0 or failed) {
+            job.gpa.free(job.message);
+            job.message = job.gpa.dupe(u8, last) catch &.{};
+        }
+        if (failed) {
             job.ok = false;
-            break;
+            return;
         }
     }
-    job.message = job.gpa.dupe(u8, last) catch &.{};
 }
 
 fn lastLine(s: []const u8) []const u8 {

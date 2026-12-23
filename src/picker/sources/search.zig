@@ -85,14 +85,21 @@ pub const TodoTags = struct {
     pub const prefix: ?u8 = null;
     pub const start_mode: StartMode = .normal;
 
-    const tags = [_][2][]const u8{
-        .{ "TODO", "something to do" }, .{ "FIXME", "something broken" }, .{ "HACK", "a workaround to revisit" },
-        .{ "BUG", "a known bug" },      .{ "NOTE", "worth knowing" },     .{ "WARN", "careful here" },
-        .{ "PERF", "could be faster" },
+    /// A tag, what it is for, and its key: a menu, each row run by its key.
+    const tags = [_][3][]const u8{
+        .{ "TODO", "something to do", "t" }, .{ "FIXME", "something broken", "f" }, .{ "HACK", "a workaround to revisit", "h" },
+        .{ "BUG", "a known bug", "b" },      .{ "NOTE", "worth knowing", "n" },     .{ "WARN", "careful here", "w" },
+        .{ "PERF", "could be faster", "p" },
+    };
+    pub const row_keys: []const u8 = blk: {
+        var k: [tags.len]u8 = undefined;
+        for (tags, 0..) |t, i| k[i] = t[2][0];
+        const r = k;
+        break :blk &r;
     };
 
     pub fn fill(_: *Editor, items: *Items) !void {
-        for (tags, 0..) |t, i| try items.append(.{ .text = t[0], .detail = t[1], .id = @intCast(i) });
+        inline for (tags, 0..) |t, i| try items.append(.{ .text = std.fmt.comptimePrint("{s: <7}{s}", .{ t[0], t[1] }), .detail = t[2], .id = i });
     }
 
     pub fn accept(ed: *Editor, item: Item) !void {

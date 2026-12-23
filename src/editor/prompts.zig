@@ -72,6 +72,8 @@ pub const PromptKind = enum {
     rename_pad,
     /// `c` in `SPC r`: the command that runs after each save in this project.
     run_on_save,
+    /// `!`: the shell command the lines go through.
+    filter,
     /// `SPC c`, `<C-r>` in the grep picker: the replacement for every match
     /// (what to find is the form's other field, `Replace.find`).
     replace,
@@ -94,6 +96,7 @@ pub const PromptKind = enum {
             .new_pad => "New scratch pad (its name; name.sql makes a SQL one)",
             .rename_pad => "Rename the scratch pad",
             .run_on_save => "Run after each save (this project; empty: nothing)",
+            .filter => "Through a shell command (its output replaces the lines)",
             .git_commit => "Commit message (commits all changes)",
             .git_remote => "Remote URL (origin)",
             .new_file => "New file (path)",
@@ -108,12 +111,37 @@ pub const PromptKind = enum {
     }
 };
 
+/// What the open prompt asks for.
+pub fn promptTitle(ed: *const Editor, k: PromptKind, buf: []u8) []const u8 {
+    const n = ed.to_commit.list.items.len;
+    if (k == .git_commit and n > 0) return std.fmt.bufPrint(buf, "Commit message (commits only the {d} marked)", .{n}) catch k.title();
+    return k.title();
+}
+
 /// A key shown after a snipe's match: pressing it jumps there.
 pub const SnipeLabel = struct { pos: usize, end: usize, key: u8 };
 
 /// The label keys, for the nearest match first: out from the middle of the
 /// home row, then the row above, then the one below.
 pub const snipe_keys = "ghfjdksla;tyrueiwoqpbnvmcxz";
+
+/// A snipe is this many characters, always: nothing jumps and no key is
+/// shown before the last of them, and no more text is taken after it.
+pub const snipe_len = 2;
+
+/// Whether the open snipe has all its characters: the next key is a match's
+/// label, <CR> (the nearest match), <BS> or <Esc>, not more text.
+pub fn snipeFull(ed: *const Editor) bool {
+    if (ed.mode != .search) return false;
+    const sp = &(ed.search_prompt orelse return false);
+    return snipeHasAll(sp);
+}
+
+fn snipeHasAll(sp: *const SearchPrompt) bool {
+    if (sp.kind != .snipe) return false;
+    const typed = sp.input.items();
+    return (std.unicode.utf8CountCodepoints(typed) catch typed.len) >= snipe_len;
+}
 
 /// The text input that has focus (picker query or search prompt).
 pub fn activeInput(ed: *Editor) ?*LineInput {
@@ -273,7 +301,8 @@ pub fn offsetOf(ed: *Editor, line: usize, col: usize) usize {
 }
 
 /// Moves to the first match as the pattern is typed (back to the origin when
-/// there is none). A snipe jumps once a single match is left on screen.
+/// there is none). A snipe with both its characters jumps if they have one
+/// match on screen, and else gives each match a key.
 pub fn searchIncremental(ed: *Editor) !void {
     const sp = &(ed.search_prompt orelse return);
     ed.snipe.label_count = 0;
@@ -289,18 +318,19 @@ pub fn searchIncremental(ed: *Editor) !void {
     ed.view.top = sp.origin_top;
     ed.ghost = sp.origin_ghost;
     const pattern = search.Pattern.init(sp.input.items(), false);
+    const full = snipeHasAll(sp);
     if (row_search.promptUsesRows(ed, sp)) {
         // Ghost lines on screen: matches in them count too.
-        if (sp.kind == .snipe) {
+        if (full) {
             if (row_search.onlyVisibleRowMatch(ed, pattern)) |rp| return row_search.finishSearchRow(ed, rp);
+            try labelSnipeMatches(ed, sp, pattern);
         }
-        if (sp.kind == .snipe) try labelSnipeMatches(ed, sp, pattern);
         const pos = promptRowMatch(ed, sp, pattern) orelse return;
         row_search.setRowPos(ed, pos);
         ed.search_highlight = true;
         return;
     }
-    if (sp.kind == .snipe) {
+    if (full) {
         if (onlyVisibleMatch(ed, pattern)) |pos| return finishSearch(ed, pos);
         try labelSnipeMatches(ed, sp, pattern);
     }
@@ -369,8 +399,8 @@ pub fn nearer(t: *const Text, origin: usize, a: usize, b: usize) bool {
 }
 
 /// Gives the matches on screen a key each, the nearest ones the easiest
-/// keys. A key that could be the pattern's next character (the one after
-/// some match) is left out, so typing on never jumps by accident.
+/// keys: always `g` and `h` for the nearest two (the snipe takes no more
+/// text by then, so every key is free to be a label).
 pub fn labelSnipeMatches(ed: *Editor, sp: *const SearchPrompt, pattern: search.Pattern) !void {
     if (pattern.needle.len == 0) return;
     const t = ed.text();
@@ -380,12 +410,9 @@ pub fn labelSnipeMatches(ed: *Editor, sp: *const SearchPrompt, pattern: search.P
     const visible = t.slice(start, t.lineEnd(last));
     var matches: std.ArrayList(usize) = .empty;
     defer matches.deinit(ed.gpa);
-    var continues: [256]bool = @splat(false);
     var at: usize = 0;
     while (pattern.forward(visible, at)) |m| : (at = m + 1) {
         if (start + m != sp.origin) try matches.append(ed.gpa, start + m);
-        const end = m + pattern.needle.len;
-        if (end < visible.len) continues[std.ascii.toLower(visible[end])] = true;
     }
     const Ctx = struct { t: *const Text, origin: usize };
     std.mem.sort(usize, matches.items, Ctx{ .t = t, .origin = sp.origin }, struct {
@@ -393,13 +420,10 @@ pub fn labelSnipeMatches(ed: *Editor, sp: *const SearchPrompt, pattern: search.P
             return nearer(c.t, c.origin, a, b);
         }
     }.f);
-    var k: usize = 0;
-    for (matches.items) |pos| {
-        while (k < snipe_keys.len and continues[snipe_keys[k]]) k += 1;
-        if (k == snipe_keys.len) break;
-        ed.snipe.label_buf[ed.snipe.label_count] = .{ .pos = pos, .end = pos + pattern.needle.len, .key = snipe_keys[k] };
+    const n = @min(matches.items.len, snipe_keys.len);
+    for (matches.items[0..n], snipe_keys[0..n]) |pos, key| {
+        ed.snipe.label_buf[ed.snipe.label_count] = .{ .pos = pos, .end = pos + pattern.needle.len, .key = key };
         ed.snipe.label_count += 1;
-        k += 1;
     }
 }
 
@@ -446,6 +470,8 @@ pub fn finishSearch(ed: *Editor, pos: usize) !void {
     ed.last_search_forward = sp.forward;
     ed.search_highlight = true;
     ed.snipe.dot = sp.kind == .snipe and sp.return_mode != .operator;
+    // `n` / `N` are this search from now on (as in `finishSearchRow`).
+    if (sp.return_mode != .operator) ed.step.kind = .search;
     ed.find.dot = false;
     ed.mode = sp.return_mode;
     ed.view.cursor = sp.origin;
@@ -473,6 +499,7 @@ pub fn acceptSearch(ed: *Editor) !void {
         .new_pad => return @import("pads.zig").finishNew(ed),
         .rename_pad => return @import("pads.zig").finishRename(ed),
         .run_on_save => return @import("run_popup.zig").finishOnSave(ed),
+        .filter => return @import("filtering.zig").finish(ed),
         .search, .snipe => {},
     }
     if (sp.input.items().len > 0) {

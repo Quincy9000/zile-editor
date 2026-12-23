@@ -99,23 +99,23 @@ test "mini.align: ga{motion}{char}; mini.splitjoin: gS" {
     try expectText(&ed3, "  f(a, g(b, c), d);");
 }
 
-test "mini.ai: next / previous objects, the indent scope, g[ and g]" {
+test "mini.ai: next / previous objects, the indent scope, gh and gl" {
     var ed = try testEditor("f(a) + g(b) + h(c)");
     defer ed.deinit();
     try ed.feed("fgdin(");
     try expectText(&ed, "f(a) + g() + h(c)");
     try ed.feed("diN(");
     try expectText(&ed, "f() + g() + h(c)");
-    try ed.feed("$g[(");
+    try ed.feed("$gh(");
     try expectCursor(&ed, 0, 13);
     try ed.feed("0can\"x<Esc>"); // no quotes anywhere: nothing happens, no insert mode
     try testing.expectEqual(Mode.normal, ed.mode);
 
     var ed2 = try testEditor("if x:\n    a\n\n    b\nend\n  \"s\" 'q' \"t\"");
     defer ed2.deinit();
-    try ed2.feed("j]i");
+    try ed2.feed("jgli");
     try testing.expectEqual(4, ed2.cursorLine());
-    try ed2.feed("k[i");
+    try ed2.feed("kghi");
     try testing.expectEqual(0, ed2.cursorLine());
     try ed2.feed("jdii");
     try expectText(&ed2, "if x:\nend\n  \"s\" 'q' \"t\"");
@@ -149,13 +149,13 @@ test "mini.jump: f and t reach across lines; ; repeats" {
 test "mini.bracketed: conflict markers and comment blocks; trailing whitespace" {
     var ed = try testEditor("x  \n<<<<<<< HEAD\na\t\n=======\nb\n>>>>>>> other\n# note\ny");
     defer ed.deinit();
-    try ed.feed("]x");
+    try ed.feed("gnx");
     try testing.expectEqual(1, ed.cursorLine());
-    try ed.feed("]x]x");
+    try ed.feed("gnxgnx");
     try testing.expectEqual(5, ed.cursorLine());
-    try ed.feed("[x");
+    try ed.feed("gNx");
     try testing.expectEqual(3, ed.cursorLine());
-    try ed.feed("]c");
+    try ed.feed("gnc");
     try testing.expectEqual(6, ed.cursorLine());
     try ed.feed("<cmd:trim_trailing_whitespace>");
     try expectText(&ed, "x\n<<<<<<< HEAD\na\n=======\nb\n>>>>>>> other\n# note\ny");
@@ -178,4 +178,10 @@ test "todo tags: SPC l t writes a comment tag and leaves you typing; Ctrl-t from
     try expectText(&ed, "x = 1 # FIXME: later\n    # TODO: now");
     try ed.feed("u");
     try expectText(&ed, "x = 1 # FIXME: later\n    ");
+    // Each tag has its key: the picker is a menu.
+    try ed.feed("<C-t>");
+    settlePicker(&ed);
+    try ed.feed("hold<Esc>");
+    try testing.expectEqual(null, ed.picker);
+    try expectText(&ed, "x = 1 # FIXME: later\n    # HACK: old");
 }

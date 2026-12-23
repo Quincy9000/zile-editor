@@ -510,6 +510,32 @@ test "SPC b Enter flips to the previous buffer" {
     try testing.expect(std.mem.endsWith(u8, ed.buffer.path.?, "format.zig"));
 }
 
+test "SPC b opens on the buffer you're in: x closes that one, Enter is still the one before" {
+    var ed = try testEditor("");
+    defer ed.deinit();
+    try ed.openFile("src/editing/pairs.zig");
+    try ed.openFile("src/editing/format.zig");
+    try ed.openFile("src/editing/Registers.zig");
+    try ed.feed("<Space>b");
+    settlePicker(&ed);
+    const p = ed.picker.?;
+    try testing.expectEqualStrings("here", p.itemAt(p.selected).?.detail);
+    try ed.feed("x");
+    settlePicker(&ed);
+    // Registers.zig is closed; you're in the one before it, and on its row.
+    try testing.expect(std.mem.endsWith(u8, ed.buffer.path.?, "format.zig"));
+    for (ed.buffers.items) |b| try testing.expect(!std.mem.endsWith(u8, b.path orelse "", "Registers.zig"));
+    try testing.expectEqualStrings("here", ed.picker.?.itemAt(ed.picker.?.selected).?.detail);
+    try ed.feed("<CR>");
+    try testing.expectEqual(null, ed.picker);
+    try testing.expect(std.mem.endsWith(u8, ed.buffer.path.?, "pairs.zig"));
+    // A row gone to is the one Enter opens.
+    try ed.feed("<Space>b");
+    settlePicker(&ed);
+    try ed.feed("k<CR>");
+    try testing.expect(std.mem.endsWith(u8, ed.buffer.path.?, "format.zig"));
+}
+
 test "visits, recent files and sessions survive a restart" {
     const gpa = testing.allocator;
     const io = testing.io;
@@ -650,8 +676,10 @@ test "buffer picker: x closes the selected buffer in place; pickers take a visua
     try ed.openFile("src/editing/format.zig");
     try ed.feed("<Space>b");
     settlePicker(&ed);
-    try testing.expectEqualStrings("src/editing/pairs.zig", ed.picker.?.itemAt(0).?.text);
-    try ed.feed("x");
+    // Yours first (where the list opens), then the one before it.
+    try testing.expectEqualStrings("src/editing/format.zig", ed.picker.?.itemAt(0).?.text);
+    try testing.expectEqualStrings("src/editing/pairs.zig", ed.picker.?.itemAt(1).?.text);
+    try ed.feed("jx");
     settlePicker(&ed);
     try testing.expectEqual(1, ed.buffers.items.len);
     try testing.expectEqual(1, ed.picker.?.rowCount());
@@ -703,4 +731,45 @@ test "file browser: typing a name ending in / makes a folder and goes into it" {
     try ed.feed("<CR>");
     try testing.expect(std.mem.endsWith(u8, ed.buffer.path.?, "x/y/note.txt"));
     try testing.expectError(error.FileNotFound, tmp.dir.access(io, "newdir/x/y/note.txt", .{})); // not on disk until saved
+}
+
+test "a project watched whole: a file another program writes anywhere in it is told of, build folders aside" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+    const disk_watch = @import("../editor/disk_watch.zig");
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "proj/src/deep");
+    try tmp.dir.createDirPath(io, "proj/target/debug");
+    var dir_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(io, &dir_buf);
+    const root = try std.fs.path.join(testing.allocator, &.{ dir_buf[0..root_len], "proj" });
+    defer testing.allocator.free(root);
+    const Wake = struct {
+        fn wake() void {}
+    };
+    disk_watch.watchTree(io, root, Wake.wake);
+    disk_watch.freePaths(disk_watch.takePaths());
+    try tmp.dir.writeFile(io, .{ .sub_path = "proj/target/debug/out.rs", .data = "x" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "proj/src/deep/mod.rs", .data = "pub fn f() {}\n" });
+    // A folder made after the watch began is watched too.
+    try tmp.dir.createDirPath(io, "proj/src/later");
+    var found_mod = false;
+    var found_new = false;
+    var found_target = false;
+    for (0..200) |i| {
+        if (i == 20) try tmp.dir.writeFile(io, .{ .sub_path = "proj/src/later/new.rs", .data = "y" });
+        const got = disk_watch.takePaths();
+        defer disk_watch.freePaths(got);
+        for (got) |p| {
+            if (std.mem.endsWith(u8, p, "proj/src/deep/mod.rs")) found_mod = true;
+            if (std.mem.endsWith(u8, p, "proj/src/later/new.rs")) found_new = true;
+            if (std.mem.indexOf(u8, p, "/target/") != null) found_target = true;
+        }
+        if (found_mod and found_new) break;
+        std.Io.sleep(io, .fromMilliseconds(10), .awake) catch {};
+    }
+    try testing.expect(found_mod);
+    try testing.expect(found_new);
+    try testing.expect(!found_target);
 }

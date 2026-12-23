@@ -104,18 +104,8 @@ pub fn drawText(ed: *Editor, font: *const Font, theme: *const Theme, l: Layout, 
         }
         if (r.line >= ed.text().lineCount()) break;
         const end = p.drawRow(r, y);
-        // The suggestion's further lines: rows of their own under this one
-        // (no line numbers: they aren't in the file yet).
-        if (end.ghost_below) |text| {
-            var lines = std.mem.splitScalar(u8, text, '\n');
-            while (lines.next()) |gl| {
-                if (row + virtual + 1 >= l.rows) break;
-                virtual += 1;
-                const yy = @as(f32, @floatFromInt(row + virtual)) * font.cell_h;
-                _ = font.drawText(gl, l.text_x - @as(f32, @floatFromInt(ed.view.left)) * font.cell_w, yy, theme.ai_fg);
-            }
-        }
-        // Signature help: rows of its own under the line being typed.
+        // Signature help: rows of its own under the line being typed, before
+        // a suggestion's (the call being written stays next to its arguments).
         if (end.cursor_line_end and ed.signature != null) {
             const at_x = if (cellPos(ed, font, l, ed.view.cursor)) |c| c.x - font.cell_w else l.text_x;
             const rows_n = signatureRows(ed);
@@ -123,6 +113,17 @@ pub fn drawText(ed: *Editor, font: *const Font, theme: *const Theme, l: Layout, 
                 const yy = @as(f32, @floatFromInt(row + virtual + 1)) * font.cell_h + y_off + first.index * font.cell_h;
                 drawSignatureRows(ed, font, theme, l, at_x, yy);
                 virtual += rows_n;
+            }
+        }
+        // The suggestion's further lines: rows of their own after signature
+        // help's (no line numbers: they aren't in the file yet).
+        if (end.ghost_below) |text| {
+            var lines = std.mem.splitScalar(u8, text, '\n');
+            while (lines.next()) |gl| {
+                if (row + virtual + 1 >= l.rows) break;
+                virtual += 1;
+                const yy = @as(f32, @floatFromInt(row + virtual)) * font.cell_h;
+                _ = font.drawText(gl, l.text_x - @as(f32, @floatFromInt(ed.view.left)) * font.cell_w, yy, theme.ai_fg);
             }
         }
     }

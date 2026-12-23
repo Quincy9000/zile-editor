@@ -96,16 +96,16 @@ the row, `/` types to filter.
 |---|---|---|
 | `SPC` | Leader menu | every row below, on its key; `i` filters |
 | `SPC SPC` (and `SPC .`) | Files: the explorer | starts as the project's folder (`SPC .`: the current file's), its entries only; typing searches two ways at once: **here** (the folder's entries and every file below it, the ones you visit most first; instant, ranked by the file name then nearness) and, under a line, **elsewhere** (`files_global`, a second engine run per query: files you opened in other places, then `fd --fixed-strings` over `$HOME`, skipping `.git`, `node_modules`, caches and build output unless `SPC t` turns that off), so `main.zig` shows this project's first and `zshrc` finds `~/.zshrc` from any project; Create is the last row; a folder path typed out (`src/`, `~/code/x`, `/etc`, `../y`) goes there with `/` or Enter, `/` with nothing typed starts at the root, `BS` on nothing goes up; `c` works here (a cd: Files, search, the runner and the terminal start from this folder from now on); `o n r m x yy p` the explorer's file operations; `C-t` scopes: folder · buffers · recent everywhere · whole disk |
-| `SPC b` | Files, open scope | `x` / `C-x` close (with unsaved changes: again closes it without saving; `o` and `X` too), `n` new, `s` save, `S` save all, `r` rename / move, `w` save as, `c` copy to, `R` revert, `D` delete the file, `o` close the others, `X` close all, `y` / `Y` copy path |
+| `SPC b` | Files, open scope | the buffer you're in is the first row and where the list opens (as your window is in `SPC w`), so `x` closes that one; Enter with no row gone to is still the buffer before this one, the second row; `x` / `C-x` close (with unsaved changes: again closes it without saving; `o` and `X` too), `n` new, `s` save, `S` save all, `r` rename / move, `w` save as, `c` copy to, `R` revert, `D` delete the file, `o` close the others, `X` close all, `y` / `Y` copy path |
 | `SPC w` | Windows | rows: the one you're in (selected), the others (last used first); Enter before going to a row flips back to the previous window (after `<` `>` too), on a row you went to it goes there; then `+ New window right… / below…` (pick what it shows in Files; cancel: no window) and `+ New terminal window`; no preview (the windows are in view above it), so it is only as tall as its rows; `w` (`SPC w w`) back to the previous window and again to toggle, `1`-`9` the window with that number (left to right, top to bottom; shown in the top right corner of each window while the picker is open, on the picker's top edge for one behind it), `h j k l` the window that way from yours, keys about where you are act on the window you're in: `v` / `s` split, `z` maximise / back, `b` its buffer, `o` only, `=` equal, `>` `<` `+` `-` grow / shrink (stays open), `t` terminal; keys about a window as a thing act on the selected row: Enter go there, `x` close, `X` swap with yours |
 | `SPC d` | Debug | gdb: see Debugger below |
 | `SPC t` | toggles | every setting with its on / off state; Enter flips it and the list stays; colour scheme, text size |
-| `SPC l` | code (menu) | `.` rename, `r` references, `a` actions, `f` format, `d` definition, `i` implementations, `k` docs, `l` symbols (`C-t`: project), `w` project symbols, `x` errors, `c` colour wheel, `m` man pages, `t` todo tag, `W` trim whitespace |
+| `SPC l` | code (menu) | `.` rename, `r` references, `a` actions, `f` format, `d` definition, `i` implementations, `k` docs, `l` symbols (`C-t`: project), `w` project symbols, `x` errors, `c` colour wheel, `m` man pages, `t` todo tag, `W` trim whitespace, `R` restart the language server |
 | `SPC r` | runner | your commands, newest first: Enter runs, type a new one; `e` / `C-e` edit, `c` / `C-w` the command run after each save (a prompt; empty: none), `C` stops it, `x` / `C-x` forget, `.` again, `o` output, `E` errors, `t` terminal, `T` terminal here |
-| `SPC g` | Git: changed files | Enter opens one; `c` commit all, `p` push, `P` pull, `b` branches, `r` restore the change at the cursor, `l` this line's commit, `R` remote URL, `u` reload HEAD, `i` git init |
+| `SPC g` | Git: changed files | Enter opens one; `s` marks a change (or, in the files, all of a file) with a ✓, `c` commits the marked ones and nothing else, or everything when none is (`editor/commit_marks.zig`: an index of its own, so what is on disk and in git's index stays; a marked change edited since is refused), `p` push, `P` pull, `b` branches, `r` on a change undoes it at once (HEAD's lines back, the file saved, the list staying without that row; `u` in the file brings them back), on a file of the files scope restores the whole file in its buffer, `l` this line's commit, `R` remote URL, `u` reload HEAD, `i` git init |
 | `SPC /` | Search | `C-t` scopes: project · this file · todos; `C-r` replace across the project (`SPC c`) |
 | `SPC c` | Change | find and replace across the project: two fields, live preview, `C-r` regex, `C-b` whole words |
-| `SPC f` | Find (menu) | few pickers, each with its scopes on `C-t`: `f` Files, `b` buffers, `r` recent files, `g` Search (project · this file · todos), `x` Problems (errors · last run · saved list; `y` copies the row as `path:line:col: message` with its whole message, `Y` every row listed; the errors list opens on the error of the cursor's line, and moving through it takes the window to each error, `Esc` going back; `SPC x n` / `SPC x N` go straight to the next / previous error from the cursor, and `n` / `N` alone go on from there), `j` Places (jumps · marks), `c` Commands (commands · keys), `e` explore, `p` projects, `y` registers, `u` undo history, `n` notifications, `h` start screen, `T` colour scheme, `M` man pages |
+| `SPC f` | Find (menu) | few pickers, each with its scopes on `C-t`: `f` Files, `b` buffers, `r` recent files, `g` Search (project · this file · todos), `x` Problems (errors · last run · saved list; errors first, then warnings, notes and hints, each row in its severity's colour; `y` copies the row as `path:line:col: message` with its whole message, `Y` every row listed; the errors list opens on the error of the cursor's line, and moving through it takes the window to each error, `Esc` going back; `SPC x n` / `SPC x N` go straight to the next / previous error from the cursor, and `n` / `N` alone go on from there), `j` Places (jumps · marks), `c` Commands (commands · keys), `e` explore, `p` projects, `y` registers, `u` undo history, `n` notifications, `h` start screen, `T` colour scheme, `M` man pages |
 | `SPC p` | Projects | the ones opened before (most recent first, yours last), then every project under the project folders; Enter switches (restoring its session if nothing of it is open, else the Files explorer at its root); `f` files in it, `g` search in it, `l` restore its session, `s` save this session, `x` forget it; `Tab`: into a split |
 | others (Leader rows) | | `.` browse, `;` shell command, `'` resume picker, `,` last jump (again: back), `s` save, `q` quit (`q` smart, `x` this buffer without saving, `s` save all, `k` kill all); `SPC a` Claude (`a` `i` `w` `/` `m` `e` `p` `u` `r` `y` `n` `x` `c` `t` `s`) |
 
@@ -170,7 +170,7 @@ The table below is the history of what was built, with its keys in this layout.
 | completion → documentation | the selected suggestion's documentation (the server's) in a box beside the list; it and `K`'s hover are shown as plain wrapped text (`lsp/docs.zig`: images, escapes and link syntax taken out, the link's address kept) | done |
 | completion → CSS values | after `property: ` the property's values are listed with nothing typed, as an enum's after a `.` (in a stylesheet, a page's `<style>` and `style=""`); taking a property (`justify-content: \|;`) lists them at once (the server asks for it: `editor.action.triggerSuggest`). With nothing typed the list is the server's alone, in its order | done |
 | completion → `(` | typing `(` with the suggestions open takes the selected one first (its name only), then the `(` opens the call with its closing pair: `drawtex(` → `drawText(\|)` | done |
-| signature help | `(` (the server's trigger characters) shows the call's signature above the cursor with the current parameter highlighted and its doc; `,` updates it, `)` / leaving insert mode closes it; it follows placeholder jumps | done |
+| signature help | `(` (the server's trigger characters) shows the call's signature in rows of its own under the line being typed (the code below moves down for them, and an AI suggestion's further lines come after them), with the current parameter highlighted and its doc; `,` updates it, `)` / leaving insert mode closes it; it follows placeholder jumps | done |
 | `<Tab>` before a closer | steps over a closing bracket or quote: `f("text|")` → `f("text"|)` → `f("text")|` (with autopairs on; not at the start of a line, and not on a quote that opens a string) | done |
 | `SPC t p` | toggle autopairs (on by default): `(` → `()`, closers and quotes step over, quotes skip word neighbors, `<CR>` in `{}` opens a block | done |
 | `SPC g g` | git menu (plain-English actions: commit, push, pull, branches, changed files, set remote, ...) | done |
@@ -183,14 +183,14 @@ The table below is the history of what was built, with its keys in this layout.
 | `SPC SPC`, `SPC f f` | find file in project (fuzzy, + create) | done |
 | `SPC .`, `SPC f e` | explore files (browser): one folder at a time, starting at the current file's folder. `Enter`/`/` on a folder goes in, `Enter` on a file opens it, `<BS>` on an empty query goes up (selecting where you came from), `~` home, `/` on an empty query the root; a new name offers "Create" | done |
 | `SPC ,`, `SPC f b` / `SPC b k` | buffer picker / kill buffer | done |
-| `]b` / `[b` | next / previous buffer | done |
+| `gnb` / `gNb` | next / previous buffer | done |
 | `SPC f c` | command picker (M-x) | done |
 | `SPC '` | resume last picker | done |
 | `SPC f r` | recent files (see mini.nvim features) | done |
 | `SPC f l` | search buffer lines | done |
 | `/` `?` `n` `N` `*` `#` | in-buffer search (incremental, highlighted) | done |
 | `n` `N` after something else | **on through the last thing stepped through** (`editor/stepping.zig`): a search (`/`, `*`, the snipe) is where they start; `SPC x n` or Enter in the errors list makes them the next / previous error, `SPC w n` the next window (`N` the other way round), Enter on a row of Search, the references or the symbols the row after / before it (`3/17`), a change, a quickfix entry, `f`, a sibling, a function, a comment, a conflict, a buffer the same; the next search takes them back. After an operator (`dn`) always the search. This session only. A pair of commands in `stepping.pairs`, or `pub const step` in a picker's source | done |
-| `t` | **snipe** (ours, "teleport"): type text, jumps as soon as one match is left on screen; while typing the cursor shows the match nearest to it (above or below), `RET` takes that one, then `n`/`N`; each match on screen also shows a key just after it (`g` `h` for the nearest two, out along the home row to `a` `;`, then the other rows; never a key that could be the next letter of the text) and that key jumps there; in visual mode too. After an operator `t` is still vim's till, and `s` is the snipe motion (`gUs…`) | done |
+| `t` | **snipe** (ours, "teleport"): type two characters, always two: nothing jumps before the second. One match on screen: it jumps there. Several: the cursor shows the match nearest to it (above or below) and each match shows a key just after it (`g` `h` for the nearest two, out along the home row to `a` `;`, then the other rows); that key jumps there, `RET` takes the nearest (after one character too), then `n`/`N`; `BS` takes a character back; any other key does nothing (no third character, so typing on never runs as commands); in visual mode too. After an operator `t` is still vim's till, and `s` is the snipe motion (`gUs…`) | done |
 | `SPC /`, `SPC f g` | live fuzzy grep over every project line | done |
 | `SPC c`, `<C-r>` in `SPC /` | find and replace across the project (grug-far, simpler): a form with two fields, **Find** and **Replace** (`Tab` goes between them; `Enter` in Find goes on to Replace). `SPC c` starts empty, or with a selection within one line; `<C-r>` in the grep picker starts with its query. rg searches again as either field is typed and writes the replacements itself (`rg --json --replace`), so every line with matches shows as it is (red) and as it will be (green), grouped by file. Plain text by default (smart case; a `$` is a `$`); `<C-r>` switches regex on (rg's: groups are `$1`, also right before a letter; a line under the list says what a regex can say, and what rg objects to while one is half typed), `<C-b>` whole words only; both stay as set until zile closes. `↑`/`↓` move, `<C-x>` skips a line, `<C-f>` a file, `Enter` in Replace replaces (each file one undo step; autosave writes them; a match whose text changed since the search is left alone), `Esc` closes (back to the grep picker if it came from there) (`editing/Replace.zig`, `editor/replacing.zig`) | done |
 | `gd` / `SPC l d`, `SPC l u` | definition, references (zls). `r` is vim's replace-character again and `gr` is replace-with-register | done |
@@ -211,7 +211,7 @@ The table below is the history of what was built, with its keys in this layout.
 | in a finished run | `r` run again, `e` errors in the quickfix panel, `q` / `<Esc>` close, `j` / `k` scroll | done |
 | `SPC r e` | errors from the last run (`path:line:col` from zig/gcc/clang/go, rust `-->`, python `File "…", line N`) in the quickfix panel | done |
 | pickers: insert / normal mode | insert (typing filters) and normal (`j`/`k`, `gg`/`G`, `<C-d>`/`<C-u>`; `i`/`a`/`/` type; `q` / `<Esc>` close; `h`/`l` up/in in the explorer). `<Esc>` while typing goes to normal. Each source declares `start_mode`: searchable lists start typing, short step-through lists (quickfix, references, diagnostics, jumplist, git changes/menu, confirmations, "Open in") start in normal | done |
-| `SPC f q`, `]q` / `[q` | the quickfix list as a picker like any other: each entry with its file and line number, previewed at that line. Starts in normal mode at the current entry; `<CR>` goes there (`<C-v>` / `<C-s>` in a split). `]q` / `[q` step through without it (jumps). With no list of your own it is the project's errors and warnings from the language server, live (this file's first; `]q` / `[q` go by the cursor); a run's errors or `<C-q>` results replace that until a run passes or `x in the quickfix picker` | done |
+| `SPC f q`, `gnq` / `gNq` | the quickfix list as a picker like any other: each entry with its file and line number, previewed at that line. Starts in normal mode at the current entry; `<CR>` goes there (`<C-v>` / `<C-s>` in a split). `gnq` / `gNq` step through without it (jumps). With no list of your own it is the project's errors and warnings from the language server, live (this file's first; `gnq` / `gNq` go by the cursor); a run's errors or `<C-q>` results replace that until a run passes or `x in the quickfix picker` | done |
 | in pickers: `<C-q>` | send every current match to the quickfix list and open it (grep, buffer lines, symbols, references, diagnostics, run errors) | done |
 | `SPC h k` / `SPC h f` / `SPC f k` | describe key / command, search help | picker |
 
@@ -259,11 +259,12 @@ code actions, buffers, jumplist, registers, terminals.
   replacement); `SPC '` resumes the last picker. (Ctrl keys *inside* the picker
   are list navigation, not commands.)
 - **What you're on goes last.** A picker never starts on the thing you
-  already have (unless it's the only row): buffers, recent files, projects
-  and branches list the current one last, so `SPC b Enter` flips back to the
-  previous buffer. Windows are the exception: most keys there act on the one
-  you're in, so it is first and selected, and `SPC w Enter` still flips back
-  (Enter means the previous window until you go to a row).
+  already have (unless it's the only row): recent files, projects and
+  branches list the current one last. Windows and buffers are the
+  exception: keys there act on the one you're in (`SPC b x` closes the
+  buffer you're in), so it is first and selected, and `SPC w Enter` /
+  `SPC b Enter` still flip back (Enter means the previous one until you go
+  to a row).
 - **Scopes, not more pickers.** Pickers that differ only in what they
   range over are one picker with scopes; `C-t` steps through them keeping
   the query, and the bottom bar shows them (`C-t project · open · ...`).
@@ -373,7 +374,7 @@ Everything that lists things is a picker (`SPC f SPC` lists them all).
 | `SPC f r` / `SPC f v` | recent files (last opened first) / frecent files (most used lately first, with visit counts) |
 | `SPC f a` / `SPC f d` | files / folders anywhere on disk (`fd` per query, from three characters; a folder becomes the project) |
 | `SPC l a` / `SPC f w` / `SPC l i` | code actions (edit, `codeAction/resolve`, or a command answered through `workspace/applyEdit`); project symbols, searched by the server as you type (`Picker.refill`); implementations |
-| `SPC l t`, normal `<C-t>` | write a todo tag as a comment here |
+| `SPC l t`, normal `<C-t>` | write a todo tag as a comment here; a menu: `t` TODO, `f` FIXME, `h` HACK, `b` BUG, `n` NOTE, `w` WARN, `p` PERF |
 | `SPC p p` | also lists projects found under `Options.project_dirs` (three levels deep) |
 | visual `SPC /`, `SPC SPC` | grep / find files for the selection |
 | in `SPC .` (list) | `o` folder, `n` file, `r` rename, `m` move, `x` / `dd` delete (asks; permanent), `yy` / `p` copy and paste; open buffers follow a move |
@@ -392,9 +393,17 @@ have a toggle under `SPC t`.
 | `gs{motion}` / `gss` | (normal mode; visual `gs` surrounds) sort lines, or within a line its `,` (else `;`, else space) separated parts | |
 | `gm{motion}` / `gmm` | duplicate (lines below, text right after) | |
 | `ga{motion}{char}` | align lines on the first `char`; for `,` and `:` what follows is lined up; `=` keeps `+=`, `!=` whole (align, not interactive) | |
+| `gv`, `gi`, `g;` / `g,` | the last selection again (its characters, lines or block; it moves with the text) / typing where you last typed / to the older / newer places the text was changed | `core/Places.zig`, `editor/last_places.zig` |
+| `ge` / `gE`, `R` | back to the end of the word before / typing over what is there (Backspace brings it back) | |
+| `3i`, `5o`, `<C-r>x` typing | what is typed, that many times / register `x` put in while typing (the popup lists them) | `editor/insert_keys.zig` |
+| `<C-a>` / `<C-x>` on a selection, `g<C-a>` / `g<C-x>` | the first number of each line up / down; each line one more than the line before (1, 2, 3...) | |
+| `gf` | the file named under the cursor, or the first one named on the line: at its `:line:col`, looked for beside this file, in the project, in the working folder, with this file's extension if it has none; a folder in the explorer, a link in the browser | `editor/goto_file.zig` |
+| `={motion}`, `==`, `gg=G` | indents lines by the brackets they are in; no language is known to it: a file its brackets don't explain (Python, YAML, HTML) has the lines moved together to where the code above is, their shape kept. What goes on from the line above, and strings, are left as they are | `editor/reindenting.zig` |
+| `gq{motion}`, `gqq` | breaks text and comments again to fit `.textwidth` (80), the comment's prefix, quote marks and list items kept; code in a comment, headings and tables left alone | `editing/wrapping.zig` |
+| `!{motion}`, `!!` | the lines through a shell command (`!ip` then `sort`), in the background, one undo step; if it fails they stay and what it said is shown | `editor/filtering.zig` |
 | `gS` | split the bracketed list at the cursor one argument per line, or join it back; a trailing comma in zig, rust, python, go (splitjoin) | |
 | `in(` `an(` / `iN(` `aN(` | the next / previous object, for every text object but line and indent (ai's `n` / `l`; `l` is the line object here) | `commands.zig` (generated from the spec table) |
-| `ii` / `ai`, `[i` / `]i` | the indent scope (with its border lines); jump to its top / bottom border, again for the next scope out (indentscope) | `core/indent.zig` |
+| `ii` / `ai`, `ghi` / `gli` | the indent scope (with its border lines); jump to its top / bottom border, again for the next scope out (indentscope) | `core/indent.zig` |
 | `is` / `as` | the statement: a `{ }` block with its header, as whole lines — `fn foo(...) {` (a signature over several lines too) or `if (x) {` through the closing `}`, a whole `} else {` / `} catch {` chain; on a header line that block, else the innermost around the cursor (`2is` one out); `as` adds the doc comments and attributes above and the blank lines after; `ins` / `iNs` the next / previous one | `core/textobjects.zig` |
 | `Alt-u` / `Alt-i` | grow the selection to the next node up the syntax tree (from a cursor: the node under it) / back down the way it grew (to the cursor at the end); helix's `Alt-o`/`Alt-i` (`syntax/objects.zig` `expand`) | `objects.zig` |
 | `Alt-n` / `Alt-p` | to the next / previous sibling node: the next argument, statement, field, JSX prop or function (from a cursor: the biggest node starting under it; climbs when there is none); a selection becomes the sibling | `objects.zig` |
@@ -403,8 +412,8 @@ have a toggle under `SPC t`.
 | `Alt-c` | cycle the name's case (or each name in the selection): snake_case -> camelCase -> PascalCase -> SCREAMING_CASE -> kebab-case; `_lead`/`trail_` underscores kept; `.` repeats | `core/case.zig` |
 | sticky context, `SPC t k` | the first lines of the scopes the top of the window is inside (function, class, `if`, JSX element, object...) pinned over its top rows, highlighted, up to 3, never over the cursor (treesitter-context) | `render.zig` `drawContext` |
 | `y`, `p` / `P`, `gp` / `gP` | a yank leaves the cursor where it is (in visual mode, where `v` was pressed; vim's goes to the start); paste; `p` leaves the cursor on the last pasted line (or character), `P` on the first, so pastes in a row with either stack in order; `gp` / `gP` paste inline (a line yanked whole goes inside `foo()` without its newline or indent) | `editing/operators.zig` |
-| `g[` / `g]` + object key | to the first / last character of that object | |
-| `]b ]d ]h ]c ]x ]j ]q` and `[...` | next / previous buffer, diagnostic, git hunk, comment block, conflict marker, jump, quickfix entry (bracketed) | `Editor.jump*` |
+| `gh` / `gl` + object key (`ghb`, `glb`: the bracket's) | to the first / last character of that object | |
+| `gn` / `gN` + `b d h c x q` | next / previous buffer, diagnostic, git change, comment block, conflict marker, quickfix entry; `n` / `N` go on. (`[` and `]` begin no keys: hard to reach.) | `Editor.jump*` |
 | `f` `t` `F` `T` | reach the next occurrence on any line, ignoring letter case (`fa` finds `A` too); the other targets are highlighted until the next key (jump) | `motions.findAcross` |
 | `SPC f t` | todo comments in the project (rg, else a scan) | `sources/search.zig` `Todos` |
 | `SPC f r` | recent files, by frecency across sessions; the file picker lists a project's most used files first (visits) | `state/Visits.zig` |
@@ -720,7 +729,7 @@ recomputed before each key / frame when the buffer changed).
   `git status`. Set remote prompts for origin's URL (prefilled). Commands run in
   the background (`git/Job.zig`) and report one readable line; after a pull or
   branch switch, unmodified buffers reload from disk.
-- Next: stage individual hunks, blame, diff against the index.
+- Next: diff against the index.
 
 ## Search
 
@@ -766,6 +775,15 @@ each hint's width to every column after it (text, cursor, selection, search
 matches, diagnostics, popups; `Editor.hintShift`), and clicks map back
 (`hintVisualToText`). No hints on the line being typed on in insert mode; they
 return with Esc. An answer for text that has since changed is dropped.
+
+**Changes made by other programs** (Claude in a terminal, git): a file
+open here is reloaded and its server told as of a save. One that isn't open
+is seen too, for a server that has to be told (`Server.outside_check`:
+rust-analyzer runs `cargo check` only on a save it hears of, so its errors
+stayed those of the old files): the project is watched whole
+(`disk_watch.watchTree`: inotify on every folder but hidden ones and the
+ones builds write to), and a change to one of its language's files, or its
+`Cargo.toml`, has it check again (`rust-analyzer/runFlycheck`).
 
 **Servers** (`Lsp.servers`): zls, clangd, rust-analyzer; `vtsls` for
 JavaScript, TypeScript and TSX (one per project for all three; `.jsx` is
@@ -1032,9 +1050,7 @@ itself when a window opens.
    sides, registers (`"a-z`, `"A-Z` append, `"0-9`, `"-`, `"_`, `"+`; unnamed
    synced with the system clipboard), undo tree (`u`, `C-r`), `.`, macros
    (`q`, `@`, `@@`), visual/visual-line mode, `x X s S C D Y p P r J ~`.
-   Deferred: regex search patterns, visual block /
-   multiple cursors, marks, `gv`, counts on insert (`3ihi<Esc>`), `.` after
-   visual-mode operators.
+   Deferred: regex search patterns.
 4. **(done)** Tree-sitter highlighting (zig, c, json, python, rust) in buffers
    and picker previews; `/` search.
 5. **(done, zls only, not configurable yet)** LSP: document sync,

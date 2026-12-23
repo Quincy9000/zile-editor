@@ -57,7 +57,7 @@ pub fn refreshLiveQuickfix(ed: *Editor) void {
     }
 }
 
-/// `]q` / `[q` through live errors go by where the cursor is, not by a
+/// `gnq` / `gNq` through live errors go by where the cursor is, not by a
 /// remembered place in a list that changes as you fix things: the next
 /// error below the cursor in this file, then on into the other files (and
 /// around); the previous one above the cursor, else the last of all.
@@ -117,7 +117,7 @@ pub fn goQuickfix(ed: *Editor, i: usize) !void {
     ed.setMessage(.info, "({d}/{d}) {s}", .{ i + 1, ed.quickfix.list.items.len, q.text });
 }
 
-/// `]q` / `[q`: the next / previous entry (`count` of them).
+/// `gnq` / `gNq`: the next / previous entry (`count` of them).
 pub fn stepQuickfix(ed: *Editor, forward: bool, count: usize) !void {
     refreshLiveQuickfix(ed);
     const n = ed.quickfix.list.items.len;

@@ -304,22 +304,50 @@ test "terminal mode: signature help is two rows under the line being typed; the 
     const theme = Theme.get(ed.theme.index);
     const l = prepare(&ed, &font, 80 * Grid.cell_w, 20 * Grid.cell_h);
     draw(&ed, &font, theme, l);
-    const Find = struct {
-        fn row(g: *const Grid, needle: []const u8) ?usize {
-            for (0..g.rows) |r| {
-                var line: [160]u8 = undefined;
-                var n: usize = 0;
-                for (g.cells[r * g.cols ..][0..g.cols]) |cell| {
-                    n += std.unicode.utf8Encode(if (cell.cp == 0 or cell.cp > 0x10FFFF) ' ' else cell.cp, line[n..]) catch 0;
-                    if (n + 4 > line.len) break;
-                }
-                if (std.mem.indexOf(u8, line[0..n], needle) != null) return r;
-            }
-            return null;
+    const call = gridRow(&grid, "f(").?;
+    try std.testing.expectEqual(call + 1, gridRow(&grid, "fn f(a: u8) void").?);
+    try std.testing.expectEqual(call + 2, gridRow(&grid, "Does f.").?);
+    try std.testing.expectEqual(call + 3, gridRow(&grid, "below").?);
+}
+
+test "terminal mode: signature help comes before a suggestion's further lines" {
+    const Grid = @import("../../tui/Grid.zig");
+    const gpa = std.testing.allocator;
+    var ed = try Editor.init(gpa, std.testing.io);
+    defer ed.deinit();
+    try ed.text().insert(gpa, 0, "top\nf(\nbelow\n");
+    try ed.feed("jA");
+    ed.signature = .{ .label = try gpa.dupe(u8, "fn f(a: u8) void"), .param_start = 5, .param_end = 10, .doc = try gpa.dupe(u8, "Does f.") };
+    ed.ai.suggestion = .{ .buffer = ed.buffer, .pos = ed.view.cursor, .text = try gpa.dupe(u8, "one);\ng(two);\nh(three);") };
+    var grid: Grid = .{};
+    defer grid.deinit(gpa);
+    try grid.resize(gpa, 80, 20);
+    gfx.grid = &grid;
+    defer gfx.grid = null;
+    var font = Font.cells();
+    const theme = Theme.get(ed.theme.index);
+    const l = prepare(&ed, &font, 80 * Grid.cell_w, 20 * Grid.cell_h);
+    draw(&ed, &font, theme, l);
+    // The suggestion's first line is on the call's own; the signature is
+    // right under the call, the rest of the suggestion after it.
+    const call = gridRow(&grid, "f(one);").?;
+    try std.testing.expectEqual(call + 1, gridRow(&grid, "fn f(a: u8) void").?);
+    try std.testing.expectEqual(call + 2, gridRow(&grid, "Does f.").?);
+    try std.testing.expectEqual(call + 3, gridRow(&grid, "g(two);").?);
+    try std.testing.expectEqual(call + 4, gridRow(&grid, "h(three);").?);
+    try std.testing.expectEqual(call + 5, gridRow(&grid, "below").?);
+}
+
+/// The first row of the grid with `needle` on it.
+fn gridRow(g: *const @import("../../tui/Grid.zig"), needle: []const u8) ?usize {
+    for (0..g.rows) |r| {
+        var line: [160]u8 = undefined;
+        var n: usize = 0;
+        for (g.cells[r * g.cols ..][0..g.cols]) |cell| {
+            n += std.unicode.utf8Encode(if (cell.cp == 0 or cell.cp > 0x10FFFF) ' ' else cell.cp, line[n..]) catch 0;
+            if (n + 4 > line.len) break;
         }
-    };
-    const call = Find.row(&grid, "f(").?;
-    try std.testing.expectEqual(call + 1, Find.row(&grid, "fn f(a: u8) void").?);
-    try std.testing.expectEqual(call + 2, Find.row(&grid, "Does f.").?);
-    try std.testing.expectEqual(call + 3, Find.row(&grid, "below").?);
+        if (std.mem.indexOf(u8, line[0..n], needle) != null) return r;
+    }
+    return null;
 }

@@ -108,15 +108,16 @@ test "moving on before a preview is coloured: the new one gets its own colours" 
     try ed.openPicker(.buffers, "");
     settlePicker(&ed);
     const p = ed.picker.?;
+    p.selected = 1; // (the list opens on the buffer you're in, the first row)
     p.updatePreview();
     const first = p.preview.text.items.len;
-    p.move(1);
+    p.move(-1);
     p.updatePreview();
     try testing.expect(p.preview.text.items.len != first);
     try settleColors(&ed);
     try expectColored(&ed);
     // Closing it while one is being coloured stops that.
-    p.move(-1);
+    p.move(1);
     p.updatePreview();
     try testing.expect(p.preview.later != null);
     try ed.feed("<Esc>");
@@ -581,7 +582,7 @@ test "buffers: x again closes one with unsaved changes; another row or key asks 
     try testing.expectEqual(2, ed.buffers.items.len);
     try ed.feed("<Space>b");
     settlePicker(&ed);
-    try ed.feed("x"); // the other buffer, the unsaved one: asks
+    try ed.feed("jx"); // the other buffer, the unsaved one (the list opens on yours): asks
     try testing.expectEqual(2, ed.buffers.items.len);
     try testing.expect(std.mem.indexOf(u8, ed.message.text(), "x again") != null);
     settlePicker(&ed);
@@ -595,7 +596,7 @@ test "buffers: x again closes one with unsaved changes; another row or key asks 
     try testing.expectEqual(0, ed.message.len);
     try ed.feed("<Space>b");
     settlePicker(&ed);
-    try ed.feed("x");
+    try ed.feed("jx");
     try testing.expectEqual(2, ed.buffers.items.len);
     settlePicker(&ed);
     try ed.feed("x"); // again: closed, the list stays
@@ -612,13 +613,13 @@ test "buffers: dd closes like x; C-x while typing; the S-Tab menu's close asks o
     try ed.openFile("src/editing/format.zig");
     try ed.feed("<Space>b");
     settlePicker(&ed);
-    try ed.feed("dd"); // nothing unsaved: closed at once
+    try ed.feed("jdd"); // the other one; nothing unsaved: closed at once
     settlePicker(&ed);
     try testing.expectEqual(1, ed.buffers.items.len);
     try ed.feed("q<cmd:new_buffer>iunsaved<Esc>");
     try ed.feed("<Space>b");
     settlePicker(&ed);
-    try ed.feed("jdd"); // the one we're in is last
+    try ed.feed("dd"); // the one we're in: the first row, where the list opens
     try testing.expectEqual(2, ed.buffers.items.len);
     try ed.feed("dd");
     settlePicker(&ed);
@@ -626,7 +627,7 @@ test "buffers: dd closes like x; C-x while typing; the S-Tab menu's close asks o
 
     try ed.feed("q<cmd:new_buffer>iunsaved<Esc><Space>b");
     settlePicker(&ed);
-    try ed.feed("ji<C-x>");
+    try ed.feed("i<C-x>");
     try testing.expect(std.mem.indexOf(u8, ed.message.text(), "C-x again") != null);
     try ed.feed("<C-x>");
     settlePicker(&ed);
@@ -634,7 +635,7 @@ test "buffers: dd closes like x; C-x while typing; the S-Tab menu's close asks o
 
     try ed.feed("<Esc>q<cmd:new_buffer>iunsaved<Esc><Space>b");
     settlePicker(&ed);
-    try ed.feed("j<S-Tab>x");
+    try ed.feed("<S-Tab>x");
     settlePicker(&ed);
     try testing.expectEqual(2, ed.buffers.items.len);
     try testing.expectEqual(.buffers, ed.picker.?.kind);
@@ -651,10 +652,10 @@ test "buffers: o and X again close the unsaved ones too" {
     try ed.feed("<cmd:new_buffer>iunsaved<Esc>");
     try ed.openFile("src/editing/format.zig");
     try ed.openFile("src/editing/emmet.zig");
-    // Rows: format, unsaved, pairs, emmet (where we are).
+    // Rows: emmet (where we are), format, unsaved, pairs.
     try ed.feed("<Space>b");
     settlePicker(&ed);
-    try ed.feed("jjo"); // all but pairs
+    try ed.feed("Go"); // all but pairs
     settlePicker(&ed);
     try testing.expectEqual(2, ed.buffers.items.len); // and the unsaved one
     try testing.expect(std.mem.indexOf(u8, ed.message.text(), "o again") != null);
@@ -665,7 +666,7 @@ test "buffers: o and X again close the unsaved ones too" {
 
     try ed.feed("q<cmd:new_buffer><cmd:last_buffer><Space>b");
     settlePicker(&ed);
-    try ed.feed("jo"); // an empty one goes as well
+    try ed.feed("o"); // an empty one goes as well
     settlePicker(&ed);
     try testing.expectEqual(1, ed.buffers.items.len);
 
@@ -803,6 +804,26 @@ test "SPC x n goes to the next error from the cursor, SPC x N to the one before"
     try ed.feed("<Space>xN");
     try testing.expectEqual(null, ed.picker);
     try testing.expectEqual(2, ed.cursorLine());
+}
+
+test "the errors list puts errors above warnings, whichever came first" {
+    var ed = try testEditor("");
+    defer ed.deinit();
+    try ed.openFile("src/editing/pairs.zig");
+    const Diagnostic = @import("../lsp/Lsp.zig").Diagnostic;
+    const diags = try ed.gpa.alloc(Diagnostic, 3);
+    diags[0] = .{ .line = 2, .col = 0, .end_line = 2, .end_col = 1, .severity = .warning, .message = try ed.gpa.dupe(u8, "a warning") };
+    diags[1] = .{ .line = 9, .col = 0, .end_line = 9, .end_col = 3, .severity = .hint, .message = try ed.gpa.dupe(u8, "a hint") };
+    diags[2] = .{ .line = 14, .col = 0, .end_line = 14, .end_col = 3, .severity = .err, .message = try ed.gpa.dupe(u8, "an error") };
+    try ed.check_results.append(ed.gpa, .{ .buffer = ed.buffer, .diags = diags, .libc = false });
+    try ed.feed("<Space>x");
+    settlePicker(&ed);
+    const p = ed.picker.?;
+    try testing.expectEqualStrings("an error", p.itemAt(0).?.text);
+    try testing.expectEqualStrings("a warning", p.itemAt(1).?.text);
+    try testing.expectEqualStrings("a hint", p.itemAt(2).?.text);
+    try testing.expectEqual(1, p.itemAt(0).?.id);
+    try ed.feed("<Esc>");
 }
 
 test "y in the errors list copies the row with its whole message, Y every row" {

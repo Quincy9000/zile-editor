@@ -207,7 +207,7 @@ pub fn apply(ed: *Editor, op: operators.Operator, register: ?u8) !void {
             }
             ed.setCursor(topLeft(ed, b));
         },
-        .indent, .outdent, .comment => try operators.apply(ed, op, operators.linesRange(t, b.first, b.last), register),
+        .indent, .outdent, .comment, .reindent, .wrap => try operators.apply(ed, op, operators.linesRange(t, b.first, b.last), register),
         else => try operators.apply(ed, op, charwise, register),
     }
 }

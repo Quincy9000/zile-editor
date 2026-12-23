@@ -208,6 +208,7 @@ pub fn contextLines(ed: *Editor, out: []usize) []usize {
 }
 
 pub fn exitVisual(ed: *Editor) void {
+    Editor.last_places.rememberSelection(ed);
     ed.mode = .normal;
     ed.visual.block = false;
     if (ed.ghost) |*g| g.anchor = null;
@@ -227,6 +228,7 @@ pub fn selectionShown(ed: *const Editor) bool {
 /// open and selected again when it closes (`run_popup.closeCommandEditor`).
 pub fn holdVisual(ed: *Editor) void {
     if (ed.mode != .visual) return;
+    Editor.last_places.rememberSelection(ed);
     ed.held_visual = .{ .window = ed.window, .line = ed.visual.line };
     ed.mode = .normal;
 }

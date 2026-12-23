@@ -247,10 +247,11 @@ pub fn handleKeyInner(ed: *Editor, ev: KeyEvent) !void {
         return ed.resetCommand();
     }
 
-    // Insert mode's Ctrl-v / Ctrl-k: the keys they wait for.
+    // Insert mode's Ctrl-v / Ctrl-k / Ctrl-r: the keys they wait for.
     if (ed.mode == .insert and ed.insert.pending != .none) {
         if (try insert_keys.pendingKey(ed, ev)) {
             if (ed.dot.capturing) try ed.dot.keys.append(ed.gpa, ev);
+            insert_keys.typedTo(ed);
             return;
         }
     }
@@ -369,6 +370,7 @@ fn runBound(ed: *Editor, cmd: *const commands.Command, seq: []const KeyEvent) !v
     }
     if (ed.toolMissing(cmd)) return;
     const typing = ed.mode == .insert;
+    const version = ed.buffer.edit_version;
     try cmd.run(.{
         .ed = ed,
         .count = @max(count, 1),
@@ -378,6 +380,7 @@ fn runBound(ed: *Editor, cmd: *const commands.Command, seq: []const KeyEvent) !v
     // What the command that begins an insert puts in itself (the new
     // line of `o`) isn't something typed.
     if (!typing and ed.mode == .insert and !ed.multi.replaying) ed.insert.typed.clearRetainingCapacity();
+    if (typing and ed.mode == .insert and ed.buffer.edit_version != version) insert_keys.typedTo(ed);
     // A sticky command keeps its menu open: the prefix stays typed.
     if (cmd.sticky and seq.len > 1 and ed.mode == .normal) {
         ed.pending_len = seq.len - 1;
@@ -417,16 +420,25 @@ fn unbound(ed: *Editor, ev: KeyEvent, seq: []const KeyEvent) !bool {
         .normal, .visual => ed.register = null,
         .operator => ed.resetCommand(),
         .insert => for (seq) |k| if (k.text()) |cp| {
+            if (ed.insert.over.on) {
+                try insert_keys.overtype(ed, cp);
+                insert_keys.typedTo(ed);
+                continue;
+            }
             try snippet_ops.snippetTypeOver(ed);
             if (!try tags.typed(ed, cp) and !try pairs.typed(ed, cp)) try ed.insertCodepoint(cp);
             ed.insert.zero = if (cp == '0') ed.view.cursor else null;
             if (cp == '}' or cp == ')' or cp == ']') try indenting.dedentCloser(ed);
+            insert_keys.typedTo(ed);
             after_typing.afterTyped(ed, cp);
         },
         // Unbound keys while moving through results do nothing.
         .picker_normal => {},
         .picker, .search => {
             if (seq.len == 1) if (seq[0].text()) |cp| if (try prompts.takeSnipeLabel(ed, cp)) return false;
+            // A snipe with both its characters takes no third: a key that
+            // is no match's label does nothing.
+            if (prompts.snipeFull(ed)) return false;
             const input = prompts.activeInput(ed) orelse return false;
             for (seq) |k| if (k.text()) |cp| try input.insert(ed.gpa, cp);
             try prompts.inputChanged(ed);

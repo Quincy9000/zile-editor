@@ -9,6 +9,7 @@ const History = @import("History.zig");
 const Syntax = @import("../syntax/Syntax.zig");
 const Project = @import("Project.zig");
 const Folds = @import("Folds.zig");
+const Places = @import("Places.zig");
 const diff = @import("../git/diff.zig");
 const indent = @import("indent.zig");
 const hexdump = @import("hex.zig");
@@ -48,6 +49,8 @@ disk_mtime: ?Io.Timestamp = null,
 edit_version: u64 = 0,
 /// Closed folds.
 folds: Folds = .{},
+/// Where it was changed, typed in and selected last (`g;` `gi` `gv`).
+places: Places = .{},
 /// Inlay hints from the language server (type and parameter labels drawn
 /// inside the code): sorted by position, kept in place through edits until
 /// the server's next answer replaces them.
@@ -233,6 +236,7 @@ pub fn replaceWith(b: *Buffer, gpa: Allocator, new: Buffer) void {
 pub fn insert(b: *Buffer, gpa: Allocator, pos: usize, bytes: []const u8) Allocator.Error!void {
     if (b.syntax) |*s| s.noteInsert(&b.text, pos, bytes);
     b.folds.noteInsert(pos, bytes.len);
+    b.places.noteInsert(&b.text, pos, bytes);
     // A hint belongs to the text after it: typing in front of it moves it on.
     for (b.hints.items) |*h| if (h.pos >= pos) {
         h.pos += bytes.len;
@@ -245,6 +249,7 @@ pub fn insert(b: *Buffer, gpa: Allocator, pos: usize, bytes: []const u8) Allocat
 pub fn delete(b: *Buffer, start: usize, end: usize) void {
     if (b.syntax) |*s| s.noteDelete(&b.text, start, end);
     b.folds.noteDelete(start, end);
+    b.places.noteDelete(&b.text, start, end);
     for (b.hints.items) |*h| {
         if (h.pos >= end) h.pos -= end - start else if (h.pos > start) h.pos = start;
     }

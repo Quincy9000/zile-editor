@@ -246,6 +246,20 @@ pub fn isTextRow(ed: *const Editor, r: Row) bool {
     return r.sub >= lens and r.sub < lens + segments(ed, r.line, &buf).len;
 }
 
+/// `r`, or the nearest row `dir` of it that holds text (the other way when
+/// there is none).
+pub fn nearestTextRow(ed: *const Editor, r: Row, dir: enum { up, down }) Row {
+    for ([_]bool{ dir == .down, dir != .down }) |down| {
+        var cur = r;
+        while (!isTextRow(ed, cur)) {
+            const next = if (down) nextRow(ed, cur) else prevRow(ed, cur);
+            if (next.eql(cur)) break;
+            cur = next;
+        } else return cur;
+    }
+    return r;
+}
+
 /// Whether `b` has any diagnostics.
 pub fn hasDiagnostics(ed: *const Editor, b: *const Buffer) bool {
     var buf: [max_diagnostic_lists][]const Lsp.Diagnostic = undefined;

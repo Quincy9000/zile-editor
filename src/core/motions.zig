@@ -172,6 +172,25 @@ pub fn wordEnd(t: *const Text, pos: usize, big: bool) usize {
     return charStart(t, p);
 }
 
+/// `ge` / `gE`: end of the word before (the start of its last codepoint).
+/// An empty line is a word, as it is for `b`.
+pub fn wordEndBackward(t: *const Text, pos: usize, big: bool) usize {
+    if (pos == 0 or t.len() == 0) return 0;
+    var p = pos;
+    if (p < t.len()) {
+        const c = classify(t.byteAt(p), big);
+        if (c != .space) while (p > 0 and classify(t.byteAt(p - 1), big) == c) {
+            p -= 1;
+        };
+    }
+    while (p > 0) {
+        p -= 1;
+        if (classify(t.byteAt(p), big) != .space) return charStart(t, p);
+        if (isEmptyLineAt(t, p)) return p;
+    }
+    return 0;
+}
+
 /// End of the word under the cursor (for `cw`, which changes to the end of the
 /// current word rather than to the start of the next one).
 pub fn wordEndCurrent(t: *const Text, pos: usize, big: bool) usize {

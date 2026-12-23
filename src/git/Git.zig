@@ -46,8 +46,28 @@ pub const Branches = struct {
 
 /// `git status --porcelain` output: "XY path" lines. Caller frees.
 pub fn status(gpa: Allocator, io: Io, root: []const u8) ?[]u8 {
-    return run(gpa, io, &.{ "git", "-C", root, "status", "--porcelain=v1", "--untracked-files=all" });
+    return run(gpa, io, &.{ "git", "-C", root, "-c", "core.quotePath=false", "status", "--porcelain=v1", "--untracked-files=all" });
 }
+
+/// A line of `status`. Git puts names with a space in them in quotes.
+pub const StatusLine = struct {
+    code: []const u8,
+    path: []const u8,
+    /// Of a renamed file: the name it had.
+    old: ?[]const u8 = null,
+
+    pub fn parse(line: []const u8) ?StatusLine {
+        if (line.len < 4) return null;
+        const names = line[3..];
+        if (std.mem.indexOfAny(u8, line[0..2], "RC") != null) if (std.mem.indexOf(u8, names, " -> ")) |arrow|
+            return .{ .code = line[0..2], .path = unquoted(names[arrow + 4 ..]), .old = unquoted(names[0..arrow]) };
+        return .{ .code = line[0..2], .path = unquoted(names) };
+    }
+
+    fn unquoted(name: []const u8) []const u8 {
+        return if (name.len > 2 and name[0] == '"' and name[name.len - 1] == '"') name[1 .. name.len - 1] else name;
+    }
+};
 
 /// A friendly word for a porcelain status code.
 pub fn describeStatus(code: []const u8) []const u8 {

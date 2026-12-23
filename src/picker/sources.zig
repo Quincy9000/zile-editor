@@ -317,6 +317,11 @@ pub fn itemActions(kind: Kind) []const Action {
     };
 }
 
+/// The id of the row of open buffer `b` (Buffers, and Files' open rows).
+pub fn bufferRowId(ed: *Editor, b: *@import("../core/Buffer.zig")) u32 {
+    return files.OpenRows.idOf(ed, b);
+}
+
 /// The list was filled again after "x again closes it": on the row that is
 /// about, wherever it is now, for the second press.
 pub fn selectAsked(ed: *Editor) void {
@@ -472,6 +477,13 @@ pub fn itemIcon(kind: Kind, id: u32) ?icons.Icon {
             (if (id < Impl(k).menu_entries.len) Impl(k).menu_entries[id].icon else null)
         else
             null,
+    };
+}
+
+/// Whether a git row is marked to be committed (a ✓ in front of it).
+pub fn itemMarked(kind: Kind, id: u32) @import("../editor/commit_marks.zig").Marked {
+    return switch (kind) {
+        inline else => |k| if (@hasDecl(Impl(k), "marked")) Impl(k).marked(id) else .none,
     };
 }
 

@@ -45,6 +45,8 @@ comptime {
     _ = @import("core/letters.zig");
     _ = @import("tests/insert_keys.zig");
     _ = @import("tests/ai_fill.zig");
+    _ = @import("editing/wrapping.zig");
+    _ = @import("editor/goto_file.zig");
     _ = @import("lsp/ZigCheck.zig");
     _ = @import("editing/Replace.zig");
     _ = @import("ai/Chat.zig");
@@ -73,6 +75,7 @@ comptime {
     _ = @import("tests/search.zig");
     _ = @import("tests/sql.zig");
     _ = @import("tests/view.zig");
+    _ = @import("tests/vim_keys.zig");
     _ = @import("tests/windows.zig");
     _ = @import("editor/lsp_ops.zig");
     _ = @import("editor/lsp_actions.zig");

@@ -384,6 +384,13 @@ fn drawList(p: *Picker, font: *const Font, theme: *const Theme, x0: f32, y0: f32
         }
         const item = p.itemAt(row) orelse continue;
 
+        // Marked to be committed: bright (part of a file: dim).
+        switch (sources.itemMarked(p.kind, item.id)) {
+            .none => {},
+            .part => _ = font.drawText("✓", x0, y, theme.status_dim),
+            .all => _ = font.drawText("✓", x0, y, theme.whichkey_group),
+        }
+
         // Detail right-aligned (at most 60% of the row); the text gets the
         // rest. Both truncate from the left so file names stay visible.
         const detail_cells = @min(cells(item.detail), list_cols * 3 / 5);
@@ -418,7 +425,15 @@ fn drawList(p: *Picker, font: *const Font, theme: *const Theme, x0: f32, y0: f32
             .todos, .messages, .quickfix, .registers, .marks, .undo, .help, .runner => true,
             else => false,
         };
-        drawHighlighted(font, theme, item.text, positions, text_x, y, avail, if (is_folder) theme.whichkey_group else theme.fg, prose);
+        // The errors list: each row in its severity's colour (its id).
+        const color = if (is_folder) theme.whichkey_group else if (p.kind == .diagnostics) switch (item.id) {
+            1 => theme.diag_error,
+            2 => theme.diag_warning,
+            3 => theme.diag_info,
+            4 => theme.diag_hint,
+            else => theme.fg,
+        } else theme.fg;
+        drawHighlighted(font, theme, item.text, positions, text_x, y, avail, color, prose);
     }
 
     if (rows == 0 and p.isCurrent() and p.snap.done) {

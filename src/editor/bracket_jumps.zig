@@ -1,4 +1,4 @@
-//! Bracketed jumps (mini.bracketed): `]d` `[d` diagnostics, `]x` `[x` conflicts and the like.
+//! Bracketed jumps (mini.bracketed): `gnd` `gNd` diagnostics, `gnx` `gNx` conflicts and the like.
 
 const std = @import("std");
 const motions = @import("../core/motions.zig");

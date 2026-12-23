@@ -172,6 +172,13 @@ pub const Server = struct {
     /// Settings sent once it has started (`workspace/didChangeConfiguration`),
     /// as JSON.
     settings: ?[]const u8 = null,
+    /// A notification that makes it check the project again, sent when a
+    /// file of the project that isn't open here was changed by another
+    /// program (Claude, git): rust-analyzer runs `cargo check` only when
+    /// told of a save, and such a file is saved by nobody it hears from.
+    outside_check: ?[]const u8 = null,
+    /// Files that count for it besides those of its languages.
+    outside_files: []const []const u8 = &.{},
     /// A Postgres server: started for a SQL file whose database (its
     /// `ZILE_DATABASE_URL`, the environment's or a `.env`'s) is Postgres, with
     /// that URL in its environment. Other SQL keeps the editor's own list.
@@ -183,7 +190,7 @@ pub const Server = struct {
 const builtin_servers = [_]Server{
     .{ .languages = &.{.{ "zig", "zig" }}, .name = "zls", .command = &.{"zls"} },
     .{ .languages = &.{.{ "c", "c" }}, .name = "clangd", .command = &.{"clangd"} },
-    .{ .languages = &.{.{ "rust", "rust" }}, .name = "rust-analyzer", .command = &.{"rust-analyzer"} },
+    .{ .languages = &.{.{ "rust", "rust" }}, .name = "rust-analyzer", .command = &.{"rust-analyzer"}, .outside_check = "rust-analyzer/runFlycheck", .outside_files = &.{"Cargo.toml"} },
     .{ .languages = &.{.{ "lua", "lua" }}, .name = "lua-language-server", .command = &.{"lua-language-server"} },
     .{ .languages = &.{.{ "go", "go" }}, .name = "gopls", .command = &.{"gopls"} },
     .{
@@ -570,6 +577,24 @@ fn serverText(gpa: Allocator, b: *const Buffer, doc: *Doc) ![]u8 {
 fn fullText(gpa: Allocator, b: *const Buffer) ![]u8 {
     const body = b.text.slice(0, b.text.len());
     return std.mem.concat(gpa, u8, &.{ body, if (b.final_newline and body.len > 0) "\n" else "" });
+}
+
+/// A file of the project that isn't open here was changed by another
+/// program: the server checks the project again, if it has to be told
+/// (`Server.outside_check`). Whether `path` (absolute) was one that counts.
+pub fn outsideChange(l: *Lsp, path: []const u8) bool {
+    const s = l.server();
+    const method = s.outside_check orelse return false;
+    if (!(path.len > l.root.len + 1 and std.mem.startsWith(u8, path, l.root) and path[l.root.len] == '/')) return false;
+    const base = std.fs.path.basename(path);
+    const counts = for (s.outside_files) |f| {
+        if (std.mem.eql(u8, f, base)) break true;
+    } else if (@import("../syntax/languages.zig").forPath(path)) |lang| for (s.languages) |x| {
+        if (std.mem.eql(u8, x[0], lang.name)) break true;
+    } else false else false;
+    if (!counts) return false;
+    l.client.notify(method, .{ .textDocument = @as(?u8, null) }) catch {};
+    return true;
 }
 
 pub fn didSave(l: *Lsp, b: *Buffer) void {

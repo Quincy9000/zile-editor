@@ -1,12 +1,15 @@
 //! The language server's side of the editor: starting servers, sync, diagnostics, hover, completion.
 
 const std = @import("std");
+const disk_watch = @import("disk_watch.zig");
 const Io = std.Io;
 const Buffer = @import("../core/Buffer.zig");
 const Lsp = @import("../lsp/Lsp.zig");
 const syntax_objects = @import("../syntax/objects.zig");
 const sql = @import("../sql/sql.zig");
 const formatting = @import("formatting.zig");
+const after_typing = @import("after_typing.zig");
+const signature_help = @import("signature_help.zig");
 const notifications = @import("notifications.zig");
 const Editor = @import("../Editor.zig");
 
@@ -89,6 +92,40 @@ pub fn serverExited(ed: *Editor, i: usize) void {
     const log = Lsp.logPath(ed.gpa, i);
     defer if (log) |p| ed.gpa.free(p);
     notifications.notify(ed, .err, "{s} exited again{s}{s}; not restarting it (its log: {s})", .{ name, sep, why, log orelse "none" });
+}
+
+/// `R` in `SPC l`: the servers of the current file (its language's, its
+/// linters) are ended and started afresh, ones given up on or not found
+/// before included.
+pub fn restartServers(ed: *Editor) void {
+    const b = ed.buffer;
+    const main = Lsp.serverFor(b);
+    var name: ?[]const u8 = null;
+    for (Lsp.servers, 0..) |srv, i| {
+        const its = if (main) |m| m == i else false;
+        if (!its and !(srv.linter and Lsp.serves(i, b))) continue;
+        if (its or name == null) name = srv.name;
+        ed.lsp_health.failed[i] = false;
+        ed.lsp_health.missing[i] = false;
+        ed.lsp_health.restarts[i] = 0;
+    }
+    const what = name orelse return ed.setMessage(.info, "no language server for this file", .{});
+    after_typing.closeCompletion(ed);
+    signature_help.closeSignature(ed);
+    var k = ed.lsps.items.len;
+    while (k > 0) {
+        k -= 1;
+        const l = ed.lsps.items[k];
+        if (!l.wants(b)) continue;
+        _ = ed.lsps.orderedRemove(k);
+        l.deinit();
+    }
+    // Whether the project has a linter's config is looked at again.
+    var it = ed.linter_checked.keyIterator();
+    while (it.next()) |key| ed.gpa.free(key.*);
+    ed.linter_checked.clearRetainingCapacity();
+    // (The next tick starts them, and tells them of the open files.)
+    ed.setMessage(.info, "{s}: restarting...", .{what});
 }
 
 /// The last non-blank line of server `i`'s log, cut to fit `buf`.
@@ -228,4 +265,34 @@ pub fn setSymbols(ed: *Editor, list: []const syntax_objects.Symbol) !void {
 pub fn openSymbols(ed: *Editor) !void {
     if (ed.symbols.items.len == 0) return ed.setMessage(.info, "no symbols in this file", .{});
     try ed.openPicker(.symbols, "");
+}
+
+/// The projects of the servers that have to be told of changes made by
+/// other programs (`Lsp.Server.outside_check`) are watched whole.
+pub fn watchProjects(ed: *Editor) void {
+    for (ed.lsps.items) |l| if (l.server().outside_check != null) disk_watch.watchTree(ed.io, l.root, ed.wake_fn);
+}
+
+/// Files another program changed that no buffer here holds (one that does
+/// is reloaded, and its server told, in `git_ops.reloadBuffer`; one saved
+/// from here was told of as it was): their servers check the project
+/// again, once each however many files it was.
+pub fn outsideChanges(ed: *Editor) void {
+    const paths = disk_watch.takePaths();
+    if (paths.len == 0) return;
+    defer disk_watch.freePaths(paths);
+    for (ed.lsps.items) |l| {
+        if (l.server().outside_check == null) continue;
+        for (paths) |p| {
+            const abs = ed.absolutePath(p) catch continue;
+            defer ed.gpa.free(abs);
+            const open = for (ed.buffers.items) |b| {
+                const bp = b.path orelse continue;
+                const babs = ed.absolutePath(bp) catch continue;
+                defer ed.gpa.free(babs);
+                if (std.mem.eql(u8, babs, abs)) break true;
+            } else false;
+            if (!open and l.outsideChange(abs)) break;
+        }
+    }
 }
